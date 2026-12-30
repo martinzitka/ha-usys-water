@@ -70,12 +70,42 @@ async def test_rejected_password_asks_the_user_and_stops(hass, entry, portal, fr
     assert await hass.config_entries.async_setup(entry.entry_id)
     portal.get.side_effect = PortalAuthError("x")
     await advance(hass, freezer, hours=6, minutes=15)
+    assert loads(portal) == 2
+    assert not hass.config_entries.flow.async_progress()
+    await advance(hass, freezer, hours=1, minutes=59)
+    assert loads(portal) == 2
+    await advance(hass, freezer, minutes=12)
+    assert loads(portal) == 3
     flows = hass.config_entries.flow.async_progress()
     assert [flow["step_id"] for flow in flows] == ["reauth_confirm"]
     await advance(hass, freezer, hours=48)
-    assert loads(portal) == 2
+    assert loads(portal) == 3
     assert PASSWORD not in caplog.text
     assert EMAIL not in caplog.text
+
+
+async def test_one_rejected_login_does_not_stop_loading(hass, entry, portal, freezer):
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    for _ in range(2):  # A success in between starts the count again.
+        portal.get.side_effect = PortalAuthError("x")
+        await advance(hass, freezer, hours=6, minutes=15)
+        assert not entry.runtime_data.last_update_success
+        portal.get.side_effect = None
+        await advance(hass, freezer, hours=2, minutes=11)
+        assert entry.runtime_data.last_update_success
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_rejected_password_at_start_is_tried_twice_only(hass, entry, portal, freezer):
+    portal.get.side_effect = PortalAuthError("x")
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    # Every setup makes a new coordinator, which must know about the first attempt.
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    await advance(hass, freezer, hours=48)
+    assert loads(portal) == 2
 
 
 async def test_new_meter_is_tracked_automatically(hass, entry, portal, freezer):

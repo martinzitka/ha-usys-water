@@ -45,7 +45,10 @@ form matches across them, but the source of smart meter data can differ:
 - After an error, wait 30 minutes, then twice as long each time, up to the normal interval.
   At startup this needs Home Assistant **2026.12**, the minimum version: older ones ignore
   the requested wait and retry within seconds.
-- Reuse the session while it lasts; back off on errors; never repeat a rejected login.
+- Reuse the session while it lasts; back off on errors.
+- A rejected login is repeated once, after 2 hours, because a portal in trouble can look
+  the same as a wrong password. After a second rejection the integration asks the user and
+  stops. Only a successful load permits another repeat, or a restart of Home Assistant.
 
 ## Contract versions
 

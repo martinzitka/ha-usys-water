@@ -40,7 +40,7 @@ nainstalujte ji stejným způsobem; nastavení i historie zůstanou.
 2. Vyberte vodárnu a přihlaste se stejně jako na portálu.
 
 V možnostech integrace lze změnit interval načítání (1 až 24 hodin, výchozí 6), hlídání
-úniku a cenu vody.
+úniku a cenu vody. E-mail nebo heslo změníte volbou **Překonfigurovat** v nabídce integrace.
 
 ## Panel Energie
 
@@ -49,6 +49,8 @@ s číslem vašeho vodoměru. Je to jediný zdroj vody, který je potřeba přid
 
 - Při prvním spuštění se načte celá hodinová historie, kterou portál nabízí. Další načtení
   přidávají nové hodiny a opravy a doplní výpadky.
+- Když se starší historii opakovaně nepodaří načíst, objeví se zpráva v **Nastavení →
+  Opravy**. Dokud se nenačte, nová data daného vodoměru se do panelu Energie neukládají.
 - Spotřeba se zobrazí u hodiny, kdy k ní došlo, ale s několikahodinovým zpožděním.
 - Hodiny, které na portálu chybí, se neodhadují. Jejich spotřeba se objeví v nejbližší
   známé hodině.
@@ -65,8 +67,14 @@ zašedlé. Náklady počítá sama integrace:
 2. V panelu Energie upravte zdroj vody, zvolte možnost se statistikou, která **sleduje
    celkové náklady**, a vyberte **Vodoměr … – náklady**.
 
-- První cena platí pro celou dosavadní spotřebu. Po změně platí nová cena jen pro vodu
-  odebranou od té chvíle, proto ji změňte v den, kdy začne platit.
+- Portál cenu neposkytuje. Najdete ji na faktuře nebo v ceníku vodárny.
+- První cena platí pro celou dosavadní spotřebu. Při pozdější změně vyplňte také den, od
+  kterého nová cena platí. Může být v minulosti i v budoucnosti. Bez něj platí nová cena
+  od chvíle zadání do další plánované změny.
+- Cena se zadaným dnem nahradí všechny ceny zadané pro pozdější dny. Tak opravíte
+  i změnu zadanou pozdě. Poslední změnu přesunete na jiný den tak, že zadáte stejnou cenu
+  s novým dnem. Plánovanou změnu zrušíte zadáním současné ceny se dnem této změny.
+- Možnosti integrace vypisují všechny dosud zadané ceny.
 - Chybnou cenu opravíte pro celou historii tak, že pole vymažete, uložíte a zadáte správnou.
   Dřívější změny ceny se tím zapomenou.
 - Pevné roční poplatky se nezapočítávají. Cena je společná pro všechny vodoměry účtu.
@@ -130,6 +138,10 @@ V nabídce integrace stáhněte diagnostiku a přiložte ji k
 [hlášení](https://github.com/martinzitka/ha-usys-water/issues). Obsahuje vodárnu, nastavení, počty
 a časy odečtů a poslední chybu, ale žádné přihlašovací údaje, číslo vodoměru, adresu ani
 spotřebu. Home Assistant k ní přidá svou verzi a seznam vašich vlastních integrací.
+
+Pokud se integrace nespustila, Home Assistant diagnostiku nenabídne. Zkopírujte místo ní
+z **Nastavení → Systém → Protokoly** zprávy, které zmiňují `usys_water`. Protokol obsahuje
+i zprávy jiných integrací, proto ho do veřejného hlášení nepřikládejte celý.
 
 ## Ověření vašeho portálu
 

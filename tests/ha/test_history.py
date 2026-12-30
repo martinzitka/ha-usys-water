@@ -12,8 +12,10 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
+from custom_components.usys_water.const import DOMAIN
 from custom_components.usys_water.portal import Meter, Period, PortalConnectionError
 
 from .test_coordinator import advance
@@ -141,6 +143,62 @@ async def test_partial_history_is_never_stored_first(hass, entry, source, freeze
     source.fail_history = False
     await advance(hass, freezer, hours=6, minutes=15)
     assert len(await rows(hass)) == 401
+
+
+async def test_missing_history_is_reported(hass, entry, source, freezer):
+    source.fail_history = True
+    await setup(hass, entry)
+    issues = ir.async_get(hass)
+    issue = (DOMAIN, f"history_failed_{entry.entry_id}")
+    await hass.config_entries.async_reload(entry.entry_id)  # Does not start the count again.
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(*issue) is None
+    await advance(hass, freezer, hours=6, minutes=15)
+    assert issues.async_get_issue(*issue).translation_placeholders == {
+        "title": "VAK Beroun", "error": "offline"}
+    source.fail_history = False
+    await advance(hass, freezer, hours=6, minutes=15)
+    assert issues.async_get_issue(*issue) is None
+
+
+async def test_missing_history_of_one_meter_does_not_stop_others(hass, entry, source, portal, freezer):
+    await setup(hass, entry)
+    source.now += 6
+    source.fail_history = True
+
+    async def two_meters(period=Period.MONTH):
+        meters = await source.get(period)
+        return meters | {"NEW 2": Meter("NEW 2", dict(meters["A 1"].readings))}
+
+    portal.get.side_effect = two_meters
+    await advance(hass, freezer, hours=6, minutes=15)
+    assert len(await rows(hass)) == 407
+    found = await get_instance(hass).async_add_executor_job(list_statistic_ids, hass)
+    assert [item["statistic_id"] for item in found] == [ID]
+
+
+async def test_meter_missing_from_yearly_data_is_not_stored_yet(hass, entry, source, portal, freezer):
+    new = "usys_water:zakaznik_vakberoun_cz_new_2"
+    complete = False
+
+    async def load(period=Period.MONTH):
+        meters = await source.get(period)
+        if period is Period.YEAR and not complete:
+            return meters
+        return meters | {"NEW 2": Meter("NEW 2", dict(meters["A 1"].readings))}
+
+    async def stored():
+        await rows(hass)
+        found = await get_instance(hass).async_add_executor_job(
+            statistics_during_period, hass, START - timedelta(days=5), None, {ID, new}, "hour", None, {"sum"})
+        return {key: len(value) for key, value in found.items()}
+
+    portal.get.side_effect = load
+    await setup(hass, entry)
+    assert await stored() == {ID: 401}
+    complete = True
+    await advance(hass, freezer, hours=6, minutes=15)
+    assert await stored() == {ID: 401, new: 401}
 
 
 async def test_monthly_totals(hass, entry, source):

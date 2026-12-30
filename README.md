@@ -40,7 +40,8 @@ install it the same way; your settings and history stay.
 2. Choose your utility and log in as on the portal.
 
 The load interval (1 to 24 hours, default 6), the leak warnings and the water price can be changed in the
-integration's options.
+integration's options. To change the e-mail or password, choose **Reconfigure** in the
+integration's menu.
 
 ## Energy panel
 
@@ -49,6 +50,8 @@ Go to **Settings → Dashboards → Energy → Water consumption → Add water s
 
 - At first start, all hourly history offered by the portal is imported. Later loads add new
   hours and corrections, and fill in outages.
+- If the older history repeatedly cannot be loaded, a message appears in **Settings →
+  Repairs**. Until it loads, the Energy panel gets no new data of that meter.
 - Water use appears at the hour it happened, but several hours late.
 - Hours missing on the portal are not estimated. Their use is shown in the next known hour.
 - A replacement meter gets its own statistic. Add it as another source and keep the old one.
@@ -64,8 +67,15 @@ greyed out. The integration calculates the costs itself:
 2. In the Energy panel, edit the water source, choose the option that uses a statistic
    **tracking total costs** and select **Water meter … cost**.
 
-- The first price covers all past use. When you change it, the new price applies only to
-  water used from then on, so change it on the day it becomes valid.
+- The portal does not provide the price. You find it on your bill or in the utility's price
+  list.
+- The first price covers all past use. For a later change, also fill in the day from which
+  the new price is valid. It can be in the past or in the future. Without a day, the new
+  price applies from now until the next planned change.
+- A price with a day replaces all prices entered for later days. That also corrects a change
+  entered late. To move the latest change to another day, enter the same price with the new
+  day. To cancel a planned change, enter the current price with the day of that change.
+- The options list all prices entered so far.
 - To correct a wrong price for the whole history, clear the field, save, and enter the right
   one. Earlier price changes are then forgotten.
 - Fixed yearly charges are not included. All meters of one account share the price.
@@ -128,6 +138,10 @@ Download the diagnostics from the integration's menu and attach them to an
 [issue](https://github.com/martinzitka/ha-usys-water/issues). They contain the utility, settings, counts
 and times of readings and the last error, but no login, meter number, address or water use.
 Home Assistant adds its version and a list of your custom integrations.
+
+If the integration did not start, Home Assistant does not offer the diagnostics. Copy the
+messages that mention `usys_water` from **Settings → System → Logs** instead. The log also
+contains messages of other integrations, so do not attach all of it to a public issue.
 
 ## Checking your portal
 

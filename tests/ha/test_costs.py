@@ -35,9 +35,11 @@ async def changes(hass):
     return [round(row["change"], 6) for row in result.get(COST, [])]
 
 
-async def set_price(hass, entry, price):
+async def set_price(hass, entry, price, valid_from=None):
     result = await hass.config_entries.options.async_init(entry.entry_id)
     data = {"interval_hours": 6} | ({"price_per_m3": price} if price else {})
+    if valid_from:
+        data["price_valid_from"] = valid_from
     await hass.config_entries.options.async_configure(result["flow_id"], data)
     await hass.async_block_till_done()
 
@@ -60,6 +62,19 @@ async def test_new_price_applies_to_later_use_only(hass, entry, source, freezer)
     await advance(hass, freezer, hours=6, minutes=15)
     # Two hours used before the change arrive after it and keep the old price.
     assert await changes(hass) == [0] + [1] * 402 + [2] * 4
+
+
+async def test_new_price_can_apply_from_an_earlier_day(hass, entry, source):
+    await hass.config.async_set_time_zone("Europe/Prague")
+    await setup(hass, entry)
+    await set_price(hass, entry, 100)
+    await set_price(hass, entry, 200)  # Entered late, so nothing was charged at the new price.
+    assert await changes(hass) == [0] + [1] * 400
+    await set_price(hass, entry, 200, "2025-10-01")
+    assert "price_valid_from" not in entry.options
+    # History starts on 25 September at 7:00 UTC, October in Prague on 30 September at 22:00 UTC.
+    old = 5 * 24 + 22 - 7
+    assert await changes(hass) == [0] + [1] * (old - 1) + [2] * (401 - old)
 
 
 async def test_clearing_the_price_starts_again(hass, entry, source, freezer):

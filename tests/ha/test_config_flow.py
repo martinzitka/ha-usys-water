@@ -2,6 +2,7 @@
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.usys_water.const import DOMAIN
 from custom_components.usys_water.portal import (
@@ -101,6 +102,44 @@ async def test_reauth(hass, entry, portal):
     await hass.async_block_till_done()
 
 
+async def test_reconfigure(hass, entry, portal):
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["step_id"] == "reconfigure"
+    new = {"email": " B@example.com ", "password": "new"}
+    # Another account must have a smart meter too.
+    for error, key in ((PortalAuthError("x"), "invalid_auth"), (PortalNoDataError("x"), "no_meters")):
+        portal.get.side_effect = error
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], new)
+        assert result["errors"] == {"base": key}
+        assert (entry.data["email"], entry.data["password"]) == (EMAIL, PASSWORD)
+    portal.get.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], new)
+    assert result["reason"] == "reconfigure_successful"
+    assert (entry.data["email"], entry.data["password"]) == ("B@example.com", "new")
+    assert entry.unique_id == f"{URL}|b@example.com"
+    assert entry.options == {"interval_hours": 6, "excluded_meters": []}
+    await hass.async_block_till_done()
+
+
+async def test_reconfigure_password_only(hass, entry, portal):
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": EMAIL, "password": "new"})
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["password"] == "new"
+    await hass.async_block_till_done()
+
+
+async def test_reconfigure_to_an_account_already_set_up(hass, entry, portal):
+    MockConfigEntry(domain=DOMAIN, unique_id=f"{URL}|b@example.com").add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "b@example.com", "password": "new"})
+    assert result["reason"] == "already_configured"
+    portal.login.assert_not_called()
+    assert entry.data["email"] == EMAIL
+
+
 async def test_options(hass, entry, portal):
     portal.get.return_value = {name: meter(name) for name in ("A 1", "B 2")}
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -122,6 +161,29 @@ async def test_options(hass, entry, portal):
     assert 12 <= entry.runtime_data.update_interval.total_seconds() / 3600 < 12.2
 
 
+async def test_planned_price_in_options(hass, entry, portal, freezer):
+    freezer.move_to("2026-12-20T12:00:00+00:00")
+    await hass.config.async_set_time_zone("Europe/Prague")
+    hass.config.currency = "CZK"
+    prices = [{"from": None, "price": 100}, {"from": "2026-12-31T23:00:00+00:00", "price": 120.5}]
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "prices": prices})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["description_placeholders"] == {"prices": "100, 120.5 (2027-01-01) CZK/m³"}
+    price = next(key for key in result["data_schema"].schema if key == "price_per_m3")
+    assert price.description == {"suggested_value": 100}
+    # A day without a price must not erase the prices.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"interval_hours": 6, "price_valid_from": "2027-02-01"})
+    assert result["errors"] == {"price_per_m3": "price_missing"}
+    assert entry.options["prices"] == prices
+    # Saving another setting keeps the planned price.
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {"interval_hours": 12, "price_per_m3": 100})
+    await hass.async_block_till_done()
+    assert (entry.options["interval_hours"], entry.options["prices"]) == (12, prices)
+
+
 async def test_options_with_one_meter_or_offline(hass, entry, portal):
     for error in (None, PortalConnectionError("x")):
         portal.get.side_effect = error
@@ -129,5 +191,6 @@ async def test_options_with_one_meter_or_offline(hass, entry, portal):
             await hass.config_entries.async_setup(entry.entry_id))
         result = await hass.config_entries.options.async_init(entry.entry_id)
         assert [str(key) for key in result["data_schema"].schema] == [
-            "interval_hours", "leak_window_hours", "leak_tolerance_l", "daily_limit_l", "price_per_m3"]
+            "interval_hours", "leak_window_hours", "leak_tolerance_l", "daily_limit_l", "price_per_m3",
+            "price_valid_from"]
         hass.config_entries.options.async_abort(result["flow_id"])

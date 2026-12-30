@@ -49,7 +49,7 @@ class PortalConnectionError(PortalError):
 
 
 class PortalAuthError(PortalError):
-    """The portal did not accept the login. Do not retry without the user."""
+    """The portal did not accept the login. Repeated only after allow_login()."""
 
 
 class PortalFormatError(PortalError):
@@ -242,6 +242,10 @@ class UsysPortal:
         """Check the credentials. One attempt, never repeated here."""
         async with self._lock:
             await self._login()
+
+    def allow_login(self) -> None:
+        """Permit one more attempt after a rejected login. The caller limits how often."""
+        self._rejected = False
 
     async def async_get_meters(self, period: Period = Period.MONTH) -> dict[str, Meter]:
         """Read all meters of the account, logging in only when needed."""

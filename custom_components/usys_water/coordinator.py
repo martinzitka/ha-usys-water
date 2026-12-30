@@ -11,9 +11,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     CONF_BASE_URL,
@@ -23,6 +25,8 @@ from .const import (
     DEFAULT_INTERVAL,
     DOMAIN,
     FIRST_RETRY,
+    HISTORY_FAILURES,
+    LOGIN_RETRY,
     MAX_JITTER,
 )
 from .history import MeterStatistics
@@ -31,6 +35,23 @@ from .portal import Meter, Period, PortalAuthError, PortalError, UsysPortal
 _LOGGER = logging.getLogger(__name__)
 
 type UsysConfigEntry = ConfigEntry[UsysCoordinator]
+
+# Entries whose last login was rejected. Kept outside the coordinator, because every
+# attempt to set up an entry creates a new one, which would try the password forever.
+REJECTED: HassKey[set[str]] = HassKey(f"{DOMAIN}_rejected")
+# Failed loads of older history in a row, by entry. Also survives a reload.
+HISTORY_FAILED: HassKey[dict[str, int]] = HassKey(f"{DOMAIN}_history_failed")
+
+
+def history_issue_id(entry_id: str) -> str:
+    """ID of the repair issue about missing older history."""
+    return f"history_failed_{entry_id}"
+
+
+def forget_history_failures(hass: HomeAssistant, entry_id: str) -> None:
+    """Start counting again and withdraw the message."""
+    hass.data.get(HISTORY_FAILED, {}).pop(entry_id, None)
+    ir.async_delete_issue(hass, DOMAIN, history_issue_id(entry_id))
 
 
 def meter_id(entry: UsysConfigEntry, meter_name: str) -> str:
@@ -67,21 +88,24 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
 
     async def _async_update_data(self) -> dict[str, Meter]:
         self.update_interval = self._next_interval()
+        rejected = self.hass.data.setdefault(REJECTED, set())
+        entry_id = self.config_entry.entry_id
         try:
             meters = await self.portal.async_get_meters()
         except PortalAuthError as err:
-            raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="invalid_auth") from err
+            if entry_id in rejected:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="invalid_auth"
+                ) from err
+            rejected.add(entry_id)
+            self.portal.allow_login()
+            raise self._update_failed(err, LOGIN_RETRY) from err
         except PortalError as err:
             wait = min(FIRST_RETRY * 2**min(self._failures, 10), self._interval)
-            wait += random.random() * MAX_JITTER
             self._failures += 1
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={"error": str(err)},
-                retry_after=wait.total_seconds(),
-            ) from err
+            raise self._update_failed(err, wait) from err
         self._failures = 0
+        rejected.discard(entry_id)
         self.found_meters = set(meters)
         excluded = self.config_entry.options.get(CONF_EXCLUDED_METERS, [])
         tracked = {name: meter for name, meter in meters.items() if name not in excluded}
@@ -90,6 +114,14 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
         else:
             self._store_statistics_after_start(tracked)
         return tracked
+
+    def _update_failed(self, err: PortalError, wait: timedelta) -> UpdateFailed:
+        return UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="update_failed",
+            translation_placeholders={"error": str(err)},
+            retry_after=(wait + random.random() * MAX_JITTER).total_seconds(),
+        )
 
     def _store_statistics_after_start(self, meters: dict[str, Meter]) -> None:
         """The recorder stores nothing until Home Assistant has started.
@@ -108,9 +140,6 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
     async def _store_statistics(self, meters: dict[str, Meter]) -> None:
         try:
             await self._import_statistics(meters)
-        except PortalError as err:
-            # The sensors are fine. The next load tries again, nothing is lost.
-            _LOGGER.warning("Loading older readings failed, will try again later: %s", err)
         except Exception:
             _LOGGER.exception("Storing statistics failed, will try again later")
 
@@ -126,11 +155,48 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
         if incomplete:
             # First run, or a long outage: load everything the portal offers, once.
             # Importing the recent part first would fix a wrong starting point.
-            history = await self.portal.async_get_meters(Period.YEAR)
+            try:
+                history = await self.portal.async_get_meters(Period.YEAR)
+            except PortalError as err:
+                # The sensors are fine. The next load tries again, nothing is lost.
+                _LOGGER.warning("Loading older readings failed, will try again later: %s", err)
+                self._history_failed(str(err))
+                # Meters that already have their history do not have to wait.
+                meters = {name: meter for name, meter in meters.items() if name not in incomplete}
+            else:
+                # Importing a meter without its history would look complete next time.
+                if missing := [name for name in incomplete if name not in history]:
+                    _LOGGER.warning("Older readings of %d meter(s) are missing", len(missing))
+                    self._history_failed(f"no older readings of {len(missing)} meter(s)")
+                    meters = {name: meter for name, meter in meters.items() if name not in missing}
+                else:
+                    self._history_loaded()
+        else:
+            self._history_loaded()
         for name, meter in meters.items():
             readings = meter.readings
-            if name in incomplete and name in history:
+            if name in incomplete:
                 readings = history[name].readings | readings
             imported = await statistics[name].async_import(readings)
             if prices := self.config_entry.options.get(CONF_PRICES):
                 await statistics[name].async_import_costs(prices, imported)
+
+    def _history_failed(self, error: str) -> None:
+        """Without older history the Energy panel gets nothing, so do not leave it to the log."""
+        failures = self.hass.data.setdefault(HISTORY_FAILED, {})
+        entry_id = self.config_entry.entry_id
+        failures[entry_id] = failures.get(entry_id, 0) + 1
+        if failures[entry_id] < HISTORY_FAILURES:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            history_issue_id(entry_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="history_failed",
+            translation_placeholders={"title": self.config_entry.title, "error": error},
+        )
+
+    def _history_loaded(self) -> None:
+        forget_history_failures(self.hass, self.config_entry.entry_id)

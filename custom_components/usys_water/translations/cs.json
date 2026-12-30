@@ -52,6 +52,18 @@
         "data_description": {
           "password": "Aktuální heslo k vašemu účtu na portálu"
         }
+      },
+      "reconfigure": {
+        "title": "Změna přihlášení",
+        "description": "Změňte e-mail nebo heslo pro {portal}. Nastavení i historie zůstanou.",
+        "data": {
+          "email": "E-mail",
+          "password": "Heslo"
+        },
+        "data_description": {
+          "email": "E-mail vašeho účtu na portálu",
+          "password": "Heslo k vašemu účtu na portálu"
+        }
       }
     },
     "error": {
@@ -65,19 +77,22 @@
     },
     "abort": {
       "already_configured": "Tento účet už je nastavený.",
-      "reauth_successful": "Nové heslo bylo uloženo."
+      "reauth_successful": "Nové heslo bylo uloženo.",
+      "reconfigure_successful": "Nové přihlašovací údaje byly uloženy."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Nastavení",
+        "description": "Dosud zadané ceny vody, u změn se dnem, od kterého platí: {prices}",
         "data": {
           "interval_hours": "Načítat data každých",
           "leak_window_hours": "Podezření na únik: počet hodin",
           "leak_tolerance_l": "Podezření na únik: tolerance",
           "daily_limit_l": "Denní limit",
           "price_per_m3": "Cena vody",
+          "price_valid_from": "Cena vody platí od",
           "meters": "Vodoměry"
         },
         "data_description": {
@@ -85,13 +100,15 @@
           "leak_window_hours": "Upozorní, když v posledních tolika hodinách nebyla ani jedna bez odběru.",
           "leak_tolerance_l": "Hodina se spotřebou do tohoto množství se stále počítá jako hodina bez odběru.",
           "daily_limit_l": "Upozorní, když denní spotřeba limit překročí. Prázdné pole upozornění vypne.",
-          "price_per_m3": "Celková cena za m³ včetně stočného a DPH. První cena platí pro celou dosavadní spotřebu, pozdější změna jen pro vodu odebranou od té chvíle. Prázdné pole výpočet nákladů vypne.",
+          "price_per_m3": "Celková cena za m³ včetně stočného a DPH, která platí teď. Prázdné pole výpočet nákladů vypne a všechny ceny zapomene.",
+          "price_valid_from": "Den, od kterého platí změněná cena, v minulosti i v budoucnosti. Nahradí všechny ceny zadané pro pozdější dny. Když pole necháte prázdné, změna platí od této chvíle do další plánované změny. U úplně první ceny se den nepoužije, protože platí pro celou dosavadní spotřebu.",
           "meters": "Vodoměry, které přibudou později, například po výměně, se přidají automaticky."
         }
       }
     },
     "error": {
-      "select_meter": "Vyberte alespoň jeden vodoměr."
+      "select_meter": "Vyberte alespoň jeden vodoměr.",
+      "price_missing": "Zadejte cenu, která od tohoto dne platí."
     }
   },
   "selector": {
@@ -163,6 +180,12 @@
       "last_reading": {
         "name": "Poslední odečet"
       }
+    }
+  },
+  "issues": {
+    "history_failed": {
+      "title": "Starší spotřebu vody nelze načíst: {title}",
+      "description": "Senzory fungují, ale portál opakovaně neposkytl starší hodinové odečty, a proto v panelu Energie chybí nová data alespoň jednoho vodoměru. Integrace to zkouší dál a po úspěšném načtení toto upozornění zmizí.\n\nPoslední chyba: {error}"
     }
   }
 }

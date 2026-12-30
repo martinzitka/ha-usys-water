@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .const import CONF_EXCLUDED_METERS, DOMAIN
-from .coordinator import UsysConfigEntry, UsysCoordinator, meter_id
+from .coordinator import REJECTED, UsysConfigEntry, UsysCoordinator, forget_history_failures, meter_id
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -31,6 +31,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: UsysConfigEntry) -> bool
 async def async_unload_entry(hass: HomeAssistant, entry: UsysConfigEntry) -> bool:
     """Unload one portal account."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: UsysConfigEntry) -> None:
+    """Forget what is kept outside the entry. Imported history stays."""
+    hass.data.get(REJECTED, set()).discard(entry.entry_id)
+    forget_history_failures(hass, entry.entry_id)
 
 
 async def async_remove_config_entry_device(

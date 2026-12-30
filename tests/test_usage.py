@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from usage import (
+    current_price,
     highest_recent_day,
     last_complete_day,
     lowest_hour,
@@ -141,6 +142,56 @@ def test_price_history():
     # A mistake corrected within the hour leaves no trace.
     assert updated_prices(second, 130, now)[1:] == [{"from": "2027-01-01T10:00:00+00:00", "price": 130}]
     assert updated_prices(second, None, now) == []
+
+
+def test_price_valid_from_a_day():
+    now = datetime(2027, 1, 10, 10, 20, tzinfo=UTC)
+    new_year = datetime(2027, 1, 1, tzinfo=PRAGUE)
+    first = [{"from": None, "price": 100}]
+    expected = [*first, {"from": "2026-12-31T23:00:00+00:00", "price": 120}]
+    assert updated_prices(first, 120, now, new_year) == expected
+    # Entered late without a date, then corrected.
+    late = updated_prices(first, 120, now)
+    assert late[-1]["from"] == "2027-01-10T10:00:00+00:00"
+    assert updated_prices(late, 120, now, new_year) == expected
+    # Taken back: the old price continues.
+    assert updated_prices(expected, 100, now, new_year) == first
+    assert updated_prices([], 100, now, new_year) == first
+
+
+def price_list(*items):
+    """(None or month and day in 2027, price)"""
+    return [{"from": day and datetime(2027, *day, tzinfo=UTC).isoformat(), "price": price}
+            for day, price in items]
+
+
+@pytest.mark.parametrize(("price", "day", "expected"), [
+    # Without a day: from now (1 March) until the next planned change.
+    (100, None, [(None, 90), ((2, 1), 100), ((7, 1), 120)]),
+    (105, None, [(None, 90), ((2, 1), 100), ((3, 1), 105), ((7, 1), 120)]),
+    (120, None, [(None, 90), ((2, 1), 100), ((3, 1), 120)]),
+    # The same price with another day moves the change, later or earlier.
+    (120, (8, 1), [(None, 90), ((2, 1), 100), ((8, 1), 120)]),
+    (120, (6, 1), [(None, 90), ((2, 1), 100), ((6, 1), 120)]),
+    (100, (4, 1), [(None, 90), ((4, 1), 100)]),
+    # The current price with the day of the planned change cancels it.
+    (100, (7, 1), [(None, 90), ((2, 1), 100)]),
+    (130, (7, 1), [(None, 90), ((2, 1), 100), ((7, 1), 130)]),
+    (90, (1, 1), [(None, 90)]),
+])
+def test_changing_a_planned_price(price, day, expected):
+    now = datetime(2027, 3, 1, 0, 30, tzinfo=UTC)
+    prices = price_list((None, 90), ((2, 1), 100), ((7, 1), 120))
+    valid_from = day and datetime(2027, *day, tzinfo=UTC)
+    assert updated_prices(prices, price, now, valid_from) == price_list(*expected)
+    assert prices == price_list((None, 90), ((2, 1), 100), ((7, 1), 120))
+
+
+def test_current_price():
+    prices = price_list((None, 90), ((2, 1), 100), ((7, 1), 120))
+    assert current_price([], datetime(2027, 1, 1, tzinfo=UTC)) is None
+    for month, price in ((1, 90), (2, 100), (6, 100), (7, 120)):
+        assert current_price(prices, datetime(2027, month, 1, tzinfo=UTC)) == price
 
 
 def test_running_costs():

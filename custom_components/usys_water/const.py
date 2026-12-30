@@ -13,6 +13,7 @@ CONF_METERS = "meters"
 # picked up by itself.
 CONF_EXCLUDED_METERS = "excluded_meters"
 CONF_PRICE = "price_per_m3"
+CONF_PRICE_FROM = "price_valid_from"
 # History of prices, oldest first: {"from": UTC time or None, "price": number}.
 # The first one has no start, so it covers all older water use.
 CONF_PRICES = "prices"
@@ -25,6 +26,11 @@ MAX_INTERVAL = 24
 MAX_JITTER = timedelta(minutes=10)
 # First wait after an error. Doubles up to the normal interval.
 FIRST_RETRY = timedelta(minutes=30)
+# A login that used to work gets one more attempt after this time, because a portal in
+# trouble can look the same as a wrong password.
+LOGIN_RETRY = timedelta(hours=2)
+# Loads in a row without the older history before the user is told.
+HISTORY_FAILURES = 3
 
 # Suspected leak: no hour at or below the tolerance within the window.
 DEFAULT_LEAK_WINDOW = 24

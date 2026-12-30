@@ -45,8 +45,11 @@ stejný, zdroj dat chytrých vodoměrů se ale může lišit:
 - Po chybě počkat 30 minut a pokaždé dvakrát déle, nejvýše však běžný interval. Při startu
   to vyžaduje Home Assistant **2026.12**, což je minimální verze: starší verze požadovanou
   prodlevu ignorují a zkoušejí to znovu během sekund.
-- Relaci používat, dokud platí; při chybách interval prodlužovat; odmítnuté přihlášení nikdy
-  neopakovat.
+- Relaci používat, dokud platí; při chybách interval prodlužovat.
+- Odmítnuté přihlášení se zopakuje jednou, po 2 hodinách, protože potíže portálu mohou
+  vypadat stejně jako špatné heslo. Po druhém odmítnutí se integrace zeptá uživatele
+  a přestane to zkoušet. Další opakování umožní jen úspěšné načtení nebo restart Home
+  Assistantu.
 
 ## Verze smlouvy
 

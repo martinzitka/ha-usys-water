@@ -163,6 +163,11 @@ async def test_rejected_password_is_never_repeated(fake, connect):
         with pytest.raises(PortalAuthError):
             await client.async_get_meters()
     assert fake.logins == 1
+    client.allow_login()
+    for _ in range(2):
+        with pytest.raises(PortalAuthError):
+            await client.async_get_meters()
+    assert fake.logins == 2
 
 
 async def test_contract_versions_are_one_meter(fake, connect):
