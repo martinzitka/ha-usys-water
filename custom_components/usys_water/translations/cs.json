@@ -91,8 +91,10 @@
           "leak_window_hours": "Podezření na únik: počet hodin",
           "leak_tolerance_l": "Podezření na únik: tolerance",
           "daily_limit_l": "Denní limit",
-          "price_per_m3": "Cena vody",
+          "price_per_m3": "Nová nebo změněná cena vody",
           "price_valid_from": "Cena vody platí od",
+          "price_from_beginning": "Platí od začátku",
+          "prices_to_delete": "Smazat ceny",
           "meters": "Vodoměry"
         },
         "data_description": {
@@ -100,15 +102,19 @@
           "leak_window_hours": "Upozorní, když v posledních tolika hodinách nebyla ani jedna bez odběru.",
           "leak_tolerance_l": "Hodina se spotřebou do tohoto množství se stále počítá jako hodina bez odběru.",
           "daily_limit_l": "Upozorní, když denní spotřeba limit překročí. Prázdné pole upozornění vypne.",
-          "price_per_m3": "Celková cena za m³ včetně stočného a DPH, která platí teď. Prázdné pole výpočet nákladů vypne a všechny ceny zapomene.",
-          "price_valid_from": "Den, od kterého platí změněná cena, v minulosti i v budoucnosti. Nahradí všechny ceny zadané pro pozdější dny. Když pole necháte prázdné, změna platí od této chvíle do další plánované změny. U úplně první ceny se den nepoužije, protože platí pro celou dosavadní spotřebu.",
+          "price_per_m3": "Celková cena za m³ včetně stočného a DPH. Prázdné pole ponechá ceny beze změny.",
+          "price_valid_from": "Cena platí od začátku tohoto dne, v minulosti i v budoucnosti. Když zadáte den už existující ceny, nahradíte ji; ostatní zůstanou. Prázdné pole znamená dnešek. U úplně první ceny se den nepoužije, protože platí pro celou dosavadní spotřebu.",
+          "price_from_beginning": "Nahradí první cenu, která nemá den, protože platí pro veškerou dřívější spotřebu. Den nechte prázdný.",
+          "prices_to_delete": "Vybrané ceny se smažou před přidáním nové, takže cenu přesunete na jiný den v jednom kroku. První cenu, uvedenou bez dne, lze smazat jen spolu se všemi ostatními. Smazání všech cen výpočet nákladů vypne.",
           "meters": "Vodoměry, které přibudou později, například po výměně, se přidají automaticky."
         }
       }
     },
     "error": {
       "select_meter": "Vyberte alespoň jeden vodoměr.",
-      "price_missing": "Zadejte cenu, která od tohoto dne platí."
+      "price_missing": "Zadejte cenu, kterou chcete přidat nebo změnit.",
+      "day_not_allowed": "U ceny, která platí od začátku, nechte den prázdný.",
+      "first_price_needed": "První cena platí pro veškerou dřívější spotřebu, proto ji lze smazat, jen když nezůstane žádná jiná. Chcete-li ji změnit, zadejte cenu, která platí od začátku."
     }
   },
   "selector": {

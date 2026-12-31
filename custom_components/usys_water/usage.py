@@ -90,40 +90,25 @@ def _valid_since(change: Mapping[str, Any]) -> datetime:
     return datetime.fromisoformat(change["from"]) if change["from"] else datetime.min.replace(tzinfo=UTC)
 
 
-def current_price(prices: Sequence[Mapping[str, Any]], now: datetime) -> float | None:
-    """The price valid now. Changes planned for later do not count."""
-    return next((item["price"] for item in reversed(prices) if _valid_since(item) <= now), None)
-
-
-def updated_prices(
-    prices: Sequence[Mapping[str, Any]], price: float | None, now: datetime,
-    valid_from: datetime | None = None,
+def with_price(
+    prices: Sequence[Mapping[str, Any]], price: float, midnight: datetime | None
 ) -> list[dict[str, Any]]:
-    """Price history after the user enters a price. Without a price it is forgotten.
+    """Add a price valid from a day, or replace the price of that day. Others stay.
 
-    With valid_from, the price replaces all changes from then on. Without it, the price
-    applies from now until the next planned change. The first price always covers all
-    older use, so its date does not matter.
+    The day is given by its local midnight. Without it, it is the first price, which covers
+    all older use. So does the only one.
     """
-    if price is None:
-        return []
-    if not prices:
-        return [{"from": None, "price": price}]
-    if valid_from is None and current_price(prices, now) == price:
-        return [dict(item) for item in prices]
-    start = (valid_from or now).astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-    result = [dict(item) for item in prices if _valid_since(item) < start]
-    replaced = any(_valid_since(item) == start for item in prices)
-    if valid_from and not replaced and len(result) > 1 and result[-1]["price"] == price:
-        result.pop()  # The same change, moved to a later day.
-    if result[-1]["price"] != price:
-        result.append({"from": start.isoformat(), "price": price})
-    if valid_from is None:
-        later = [dict(item) for item in prices if _valid_since(item) > start]
-        if later and later[0]["price"] == price:
-            later.pop(0)  # Already valid by then.
-        result += later
-    return result
+    if midnight is None or not prices:
+        return [{"from": None, "price": price}, *(dict(item) for item in prices[1:])]
+
+    def same_day(item: Mapping[str, Any]) -> bool:
+        # Compared by day, because versions up to 0.2.1 stored the hour of the change.
+        return bool(item["from"]) and (
+            _valid_since(item).astimezone(midnight.tzinfo).date() == midnight.date()
+        )
+
+    new = {"from": midnight.astimezone(UTC).isoformat(), "price": price}
+    return sorted([*(dict(item) for item in prices if not same_day(item)), new], key=_valid_since)
 
 
 def running_costs(

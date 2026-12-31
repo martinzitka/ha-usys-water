@@ -17,6 +17,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     DateSelector,
     NumberSelector,
     NumberSelectorConfig,
@@ -40,6 +41,8 @@ from .const import (
     CONF_LEAK_WINDOW,
     CONF_METERS,
     CONF_PRICE,
+    CONF_PRICE_DELETE,
+    CONF_PRICE_FIRST,
     CONF_PRICE_FROM,
     CONF_PRICES,
     CONF_UTILITY,
@@ -63,7 +66,7 @@ from .portal import (
     UsysPortal,
     normalize_base_url,
 )
-from .usage import current_price, updated_prices
+from .usage import with_price
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,6 +93,8 @@ INTERVAL = vol.All(_number(MIN_INTERVAL, MAX_INTERVAL, 1, "h"), vol.Coerce(int))
 LEAK_WINDOW = vol.All(_number(MIN_LEAK_WINDOW, MAX_LEAK_WINDOW, 1, "h"), vol.Coerce(int))
 LEAK_TOLERANCE = _number(0, 1000, 0.1, "L")
 DAILY_LIMIT = _number(1, 1_000_000, 1, "L")
+# Stands for the first price in the list of prices to delete. The others have their start.
+FIRST_PRICE = "first"
 
 
 def _meter_selector(meters: Iterable[str]) -> SelectSelector:
@@ -98,15 +103,51 @@ def _meter_selector(meters: Iterable[str]) -> SelectSelector:
     )
 
 
+def _describe_price(item: Mapping[str, Any], unit: str = "") -> str:
+    """One price with its start, for example "120 CZK/m³ (2027-01-01)"."""
+    text = f"{item['price']:g}{unit}"
+    if item["from"]:
+        text += f" ({dt_util.as_local(datetime.fromisoformat(item['from'])).date()})"
+    return text
+
+
 def _describe_prices(prices: Iterable[Mapping[str, Any]], currency: str) -> str:
-    """All prices with the day of their change, for example "100, 120 (2027-01-01) CZK/m³"."""
-    texts = []
-    for item in prices:
-        text = f"{item['price']:g}"
-        if item["from"]:
-            text += f" ({dt_util.as_local(datetime.fromisoformat(item['from'])).date()})"
-        texts.append(text)
-    return f"{', '.join(texts)} {currency}/m³" if texts else "–"
+    """All prices, for example "100, 120 (2027-01-01) CZK/m³"."""
+    text = ", ".join(_describe_price(item) for item in prices)
+    return f"{text} {currency}/m³" if text else "–"
+
+
+def _price_selector(prices: Iterable[Mapping[str, Any]], currency: str) -> SelectSelector:
+    options = [
+        SelectOptionDict(value=item["from"] or FIRST_PRICE, label=_describe_price(item, f" {currency}/m³"))
+        for item in prices
+    ]
+    return SelectSelector(
+        SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.LIST)
+    )
+
+
+def _edit_prices(
+    prices: list[dict[str, Any]], user_input: Mapping[str, Any]
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Delete the selected prices, then add or update one. Return the prices and form errors."""
+    price = user_input.get(CONF_PRICE)
+    day = user_input.get(CONF_PRICE_FROM)
+    first = user_input.get(CONF_PRICE_FIRST, False)
+    deleted = user_input.get(CONF_PRICE_DELETE, [])
+    errors = {}
+    if price is None and (day or first):
+        errors[CONF_PRICE] = "price_missing"
+    if day and first:
+        errors[CONF_PRICE_FROM] = "day_not_allowed"
+    kept = [item for item in prices if (item["from"] or FIRST_PRICE) not in deleted]
+    if kept and kept[0]["from"]:
+        errors[CONF_PRICE_DELETE] = "first_price_needed"
+    if errors or price is None:
+        return kept, errors
+    # Without a day the price applies from today.
+    midnight = None if first else dt_util.start_of_local_day(date.fromisoformat(day) if day else None)
+    return with_price(kept, price, midnight), errors
 
 
 async def _call_portal(
@@ -301,7 +342,7 @@ class UsysConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class UsysOptionsFlow(OptionsFlowWithReload):
-    """Change the interval, the leak rules, the price and the tracked meters."""
+    """Change the interval, the leak rules, the prices and the tracked meters."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         options = self.config_entry.options
@@ -314,27 +355,20 @@ class UsysOptionsFlow(OptionsFlowWithReload):
         choose_meters = bool(found) and len(meters) > 1
         prices = options.get(CONF_PRICES, [])
         currency = self.hass.config.currency
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
+            new_prices, errors = _edit_prices(prices, user_input)
             if choose_meters:
                 excluded = meters - set(user_input[CONF_METERS])
             if choose_meters and not user_input[CONF_METERS]:
                 errors[CONF_METERS] = "select_meter"
-            if user_input.get(CONF_PRICE_FROM) and user_input.get(CONF_PRICE) is None:
-                # Clearing the price forgets all prices. With a day it is rather a mistake.
-                errors[CONF_PRICE] = "price_missing"
             if not errors:
                 # An emptied daily limit is not in the input, which turns its warning off.
-                separate = (CONF_METERS, CONF_PRICE, CONF_PRICE_FROM)
+                separate = (CONF_METERS, CONF_PRICE, CONF_PRICE_DELETE, CONF_PRICE_FIRST, CONF_PRICE_FROM)
                 data = {k: v for k, v in user_input.items() if k not in separate}
                 data[CONF_EXCLUDED_METERS] = sorted(excluded)
-                valid_from = None
-                if day := user_input.get(CONF_PRICE_FROM):
-                    valid_from = dt_util.start_of_local_day(date.fromisoformat(day))
-                if prices := updated_prices(
-                    prices, user_input.get(CONF_PRICE), dt_util.utcnow(), valid_from
-                ):
-                    data[CONF_PRICES] = prices
+                if new_prices:
+                    data[CONF_PRICES] = new_prices
                 return self.async_create_entry(data=data)
         schema: dict[Any, Any] = {
             vol.Required(CONF_INTERVAL, default=DEFAULT_INTERVAL): INTERVAL,
@@ -344,14 +378,15 @@ class UsysOptionsFlow(OptionsFlowWithReload):
             vol.Optional(CONF_PRICE): _number(0.01, 1_000_000, "any", f"{currency}/m³"),
             vol.Optional(CONF_PRICE_FROM): DateSelector(),
         }
+        if prices:
+            schema[vol.Optional(CONF_PRICE_FIRST, default=False)] = BooleanSelector()
+            schema[vol.Optional(CONF_PRICE_DELETE)] = _price_selector(prices, currency)
         if choose_meters:
             schema[vol.Required(CONF_METERS, default=sorted(meters - excluded))] = _meter_selector(meters)
-        price = current_price(prices, dt_util.utcnow())
-        current = options if price is None else {**options, CONF_PRICE: price}
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(schema), current if user_input is None else user_input
+                vol.Schema(schema), options if user_input is None else user_input
             ),
             errors=errors,
             description_placeholders={"prices": _describe_prices(prices, currency)},
