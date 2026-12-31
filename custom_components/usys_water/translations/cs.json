@@ -103,7 +103,7 @@
           "leak_tolerance_l": "Hodina se spotřebou do tohoto množství se stále počítá jako hodina bez odběru.",
           "daily_limit_l": "Upozorní, když denní spotřeba limit překročí. Prázdné pole upozornění vypne.",
           "price_per_m3": "Celková cena za m³ včetně stočného a DPH. Prázdné pole ponechá ceny beze změny.",
-          "price_valid_from": "Den, od kterého cena platí, v minulosti i v budoucnosti. Den už zadané ceny nahradí tuto cenu, ostatní zůstanou. Když pole necháte prázdné, cena platí od této chvíle do další plánované změny. U úplně první ceny se den nepoužije, protože platí pro celou dosavadní spotřebu.",
+          "price_valid_from": "Cena platí od začátku tohoto dne, v minulosti i v budoucnosti. Když zadáte den už existující ceny, nahradíte ji; ostatní zůstanou. Prázdné pole znamená dnešek. U úplně první ceny se den nepoužije, protože platí pro celou dosavadní spotřebu.",
           "price_from_beginning": "Nahradí první cenu, která nemá den, protože platí pro veškerou dřívější spotřebu. Den nechte prázdný.",
           "prices_to_delete": "Vybrané ceny se smažou před přidáním nové, takže cenu přesunete na jiný den v jednom kroku. První cenu, uvedenou bez dne, lze smazat jen spolu se všemi ostatními. Smazání všech cen výpočet nákladů vypne.",
           "meters": "Vodoměry, které přibudou později, například po výměně, se přidají automaticky."

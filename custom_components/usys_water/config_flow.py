@@ -66,7 +66,7 @@ from .portal import (
     UsysPortal,
     normalize_base_url,
 )
-from .usage import start_on_day, with_price
+from .usage import with_price
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,9 +107,7 @@ def _describe_price(item: Mapping[str, Any], unit: str = "") -> str:
     """One price with its start, for example "120 CZK/m³ (2027-01-01)"."""
     text = f"{item['price']:g}{unit}"
     if item["from"]:
-        start = dt_util.as_local(datetime.fromisoformat(item["from"]))
-        # Only a price entered without a day starts within a day.
-        text += f" ({start:%Y-%m-%d %H:%M})" if start.hour else f" ({start:%Y-%m-%d})"
+        text += f" ({dt_util.as_local(datetime.fromisoformat(item['from'])).date()})"
     return text
 
 
@@ -147,13 +145,9 @@ def _edit_prices(
         errors[CONF_PRICE_DELETE] = "first_price_needed"
     if errors or price is None:
         return kept, errors
-    if first:
-        start = None
-    elif day:
-        start = start_on_day(kept, dt_util.start_of_local_day(date.fromisoformat(day)))
-    else:
-        start = dt_util.utcnow()
-    return with_price(kept, price, start), errors
+    # Without a day the price applies from today.
+    midnight = None if first else dt_util.start_of_local_day(date.fromisoformat(day) if day else None)
+    return with_price(kept, price, midnight), errors
 
 
 async def _call_portal(

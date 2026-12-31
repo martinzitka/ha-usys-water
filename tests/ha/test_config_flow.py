@@ -189,12 +189,13 @@ async def edit_prices(hass, entry, portal, freezer):
 
 
 async def test_price_form(hass, entry, edit_prices):
-    now = {"from": "2027-03-10T12:00:00+00:00", "price": 125}
+    # Version 0.2.1 stored the hour of the change.
+    old = {"from": "2027-03-10T12:00:00+00:00", "price": 125}
     hass.config_entries.async_update_entry(
-        entry, options={**entry.options, "prices": [FIRST, JANUARY, now]})
+        entry, options={**entry.options, "prices": [FIRST, JANUARY, old]})
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["description_placeholders"] == {
-        "prices": "100, 120.5 (2027-01-01), 125 (2027-03-10 13:00) CZK/m³"}
+        "prices": "100, 120.5 (2027-01-01), 125 (2027-03-10) CZK/m³"}
     schema = result["data_schema"].schema
     keys = {str(key): key for key in schema}
     # Prefilled, it could add a price by accident.
@@ -202,7 +203,7 @@ async def test_price_form(hass, entry, edit_prices):
     assert schema[keys["prices_to_delete"]].config["options"] == [
         {"value": "first", "label": "100 CZK/m³"},
         {"value": JANUARY["from"], "label": "120.5 CZK/m³ (2027-01-01)"},
-        {"value": now["from"], "label": "125 CZK/m³ (2027-03-10 13:00)"},
+        {"value": old["from"], "label": "125 CZK/m³ (2027-03-10)"},
     ]
 
 
@@ -212,7 +213,7 @@ async def test_price_form(hass, entry, edit_prices):
     # Add
     ({"price_per_m3": 125, "price_valid_from": "2027-02-01"},
      [FIRST, JANUARY, {"from": "2027-01-31T23:00:00+00:00", "price": 125}, JULY]),
-    ({"price_per_m3": 125}, [FIRST, JANUARY, {"from": "2027-03-10T12:00:00+00:00", "price": 125}, JULY]),
+    ({"price_per_m3": 125}, [FIRST, JANUARY, {"from": "2027-03-09T23:00:00+00:00", "price": 125}, JULY]),
     # Update
     ({"price_per_m3": 125, "price_valid_from": "2027-01-01"}, [FIRST, {**JANUARY, "price": 125}, JULY]),
     ({"price_per_m3": 90, "price_from_beginning": True}, [{**FIRST, "price": 90}, JANUARY, JULY]),
@@ -262,11 +263,11 @@ async def test_entering_the_first_price(entry, edit_prices):
     assert entry.options["prices"] == [FIRST]
 
 
-async def test_updating_a_price_entered_without_a_day(entry, edit_prices):
-    now = {"from": "2027-03-10T12:00:00+00:00", "price": 125}
-    await edit_prices(
-        {"price_per_m3": 126, "price_valid_from": "2027-03-10"}, prices=[FIRST, now, JULY])
-    assert entry.options["prices"] == [FIRST, {**now, "price": 126}, JULY]
+@pytest.mark.parametrize("day", [{}, {"price_valid_from": "2027-03-10"}])
+@pytest.mark.parametrize("start", ["2027-03-09T23:00:00+00:00", "2027-03-10T09:00:00+00:00"])
+async def test_updating_the_price_of_today(entry, edit_prices, day, start):
+    await edit_prices({"price_per_m3": 126} | day, prices=[FIRST, {"from": start, "price": 125}, JULY])
+    assert entry.options["prices"] == [FIRST, {"from": "2027-03-09T23:00:00+00:00", "price": 126}, JULY]
 
 
 async def test_options_with_one_meter_or_offline(hass, entry, portal):

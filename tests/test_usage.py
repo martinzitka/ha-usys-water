@@ -10,7 +10,6 @@ from usage import (
     lowest_hour,
     month_to_date,
     running_costs,
-    start_on_day,
     with_price,
 )
 
@@ -162,27 +161,16 @@ def test_the_only_price_has_no_start():
     assert with_price([], 100, None) == price_list((None, 100))
 
 
-def test_price_starts_with_a_whole_hour():
-    first = price_list((None, 100))
-    changed = with_price(first, 120, datetime(2027, 1, 1, 10, 20, tzinfo=UTC))
-    assert changed == [*first, {"from": "2027-01-01T10:00:00+00:00", "price": 120}]
-    # A mistake corrected within the hour leaves no trace.
-    corrected = with_price(changed, 130, datetime(2027, 1, 1, 10, 50, tzinfo=UTC))
-    assert corrected == [*first, {"from": "2027-01-01T10:00:00+00:00", "price": 130}]
-
-
-def test_start_on_day():
+def test_one_price_a_day():
     midnight = datetime(2027, 1, 10, tzinfo=PRAGUE)
-    late, later = (datetime(2027, 1, 10, hour, tzinfo=UTC) for hour in (10, 15))
-    # Still 10 January in UTC, but the next day in Prague.
-    next_day = datetime(2027, 1, 10, 23, tzinfo=UTC)
-    prices = with_price(price_list((None, 100)), 110, next_day)
-    assert start_on_day(prices, midnight) == midnight
-    # Entered without a day at 10:20, so it is found by its day.
-    prices = with_price(prices, 120, late)
-    assert start_on_day(prices, midnight) == late
-    # Two on one day: neither is replaced by a guess.
-    assert start_on_day(with_price(prices, 130, later), midnight) == midnight
+    first, late, later, next_day = price_list((None, 100), ((1, 1), 110), ((1, 1), 120), ((1, 1), 130))
+    # Version 0.2.1 stored the hour. The last one is 10 January in UTC, but 11 January in Prague.
+    late["from"], later["from"], next_day["from"] = (
+        f"2027-01-10T{hour}:00:00+00:00" for hour in (10, 15, 23))
+    new = {"from": "2027-01-09T23:00:00+00:00", "price": 140}
+    for prices in ([first, next_day], [first, late, next_day], [first, late, later, next_day]):
+        assert with_price(prices, 140, midnight) == [first, new, next_day]
+    assert with_price([first, new, next_day], 150, midnight) == [first, {**new, "price": 150}, next_day]
 
 
 def test_running_costs():

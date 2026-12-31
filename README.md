@@ -73,7 +73,8 @@ greyed out. The integration calculates the costs itself:
 - The first price has no date and covers all past use. While no price exists yet, the
   one you enter becomes the first and its day is ignored.
 - **Add a price:** enter it with the day from which it applies, in the past or in the future.
-  Without a day, it applies from now until the next planned change.
+  It is valid from the start of that day until the next change. Without a day, it applies
+  from today.
 - **Correct a price:** enter the right one with the day of the existing price. For the first
   price, leave the day empty and turn on **Applies from the beginning**.
 - **Delete a price:** select it under **Delete prices**. The first price can be deleted only

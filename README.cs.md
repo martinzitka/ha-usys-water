@@ -72,8 +72,8 @@ zašedlé. Náklady počítá sama integrace:
   a ostatní zůstávají beze změny.
 - První cena nemá datum a platí pro celou dosavadní spotřebu. Stane se jí cena, kterou
   zadáte, když ještě žádná neexistuje, a vyplněný den se u ní nepoužije.
-- **Přidání ceny:** zadejte ji se dnem, od kterého platí, v minulosti i v budoucnosti. Bez
-  něj platí od chvíle zadání do další plánované změny.
+- **Přidání ceny:** zadejte ji se dnem, od kterého platí, v minulosti i v budoucnosti. Platí
+  od začátku tohoto dne do další změny. Bez vyplněného dne platí od dneška.
 - **Oprava ceny:** zadejte správnou cenu se dnem, od kterého platí ta původní. U první ceny
   nechte den prázdný a zapněte **Platí od začátku**.
 - **Smazání ceny:** vyberte ji v poli **Smazat ceny**. První cenu lze smazat, jen když žádná

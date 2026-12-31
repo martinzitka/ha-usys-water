@@ -55,23 +55,24 @@ async def test_first_price_covers_stored_history(hass, entry, source):
     assert source.periods.count(Period.YEAR) == 1
 
 
-async def test_new_price_applies_to_later_use_only(hass, entry, source, freezer):
+async def test_new_price_applies_from_today(hass, entry, source, freezer):
+    await hass.config.async_set_time_zone("UTC")
     await setup(hass, entry)
     await set_price(hass, entry, 100)
-    await set_price(hass, entry, 200)  # Changed 2 hours after the latest reading.
+    await set_price(hass, entry, 200)  # Changed at 2:00, the latest reading is from midnight.
     assert await changes(hass) == [0] + [1] * 400
     source.now += 6
     await advance(hass, freezer, hours=6, minutes=15)
-    # Two hours used before the change arrive after it and keep the old price.
-    assert await changes(hass) == [0] + [1] * 402 + [2] * 4
+    # Use since midnight arrives after the change and has the new price.
+    assert await changes(hass) == [0] + [1] * 400 + [2] * 6
 
 
 async def test_new_price_can_apply_from_an_earlier_day(hass, entry, source):
     await hass.config.async_set_time_zone("Europe/Prague")
     await setup(hass, entry)
     await set_price(hass, entry, 100)
-    await set_price(hass, entry, 200)  # Entered late, so nothing was charged at the new price.
-    assert await changes(hass) == [0] + [1] * 400
+    await set_price(hass, entry, 200)  # Entered late, so only today is charged at the new price.
+    assert await changes(hass) == [0] + [1] * 398 + [2] * 2
     await set_price(hass, entry, 200, "2025-10-01")
     assert "price_valid_from" not in entry.options
     # History starts on 25 September at 7:00 UTC, October in Prague on 30 September at 22:00 UTC.

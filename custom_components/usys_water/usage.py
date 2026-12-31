@@ -91,29 +91,24 @@ def _valid_since(change: Mapping[str, Any]) -> datetime:
 
 
 def with_price(
-    prices: Sequence[Mapping[str, Any]], price: float, start: datetime | None
+    prices: Sequence[Mapping[str, Any]], price: float, midnight: datetime | None
 ) -> list[dict[str, Any]]:
-    """Add a price valid from the start, or replace the one that starts then. Others stay.
+    """Add a price valid from a day, or replace the price of that day. Others stay.
 
-    Without a start it is the first price, which covers all older use. So does the only one.
+    The day is given by its local midnight. Without it, it is the first price, which covers
+    all older use. So does the only one.
     """
-    since = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0) if start and prices else None
-    new = {"from": since.isoformat() if since else None, "price": price}
-    others = [dict(item) for item in prices if _valid_since(item) != _valid_since(new)]
-    return sorted([*others, new], key=_valid_since)
+    if midnight is None or not prices:
+        return [{"from": None, "price": price}, *(dict(item) for item in prices[1:])]
 
+    def same_day(item: Mapping[str, Any]) -> bool:
+        # Compared by day, because versions up to 0.2.1 stored the hour of the change.
+        return bool(item["from"]) and (
+            _valid_since(item).astimezone(midnight.tzinfo).date() == midnight.date()
+        )
 
-def start_on_day(prices: Sequence[Mapping[str, Any]], midnight: datetime) -> datetime:
-    """The start of the price to replace on a day, given by its local midnight.
-
-    A price entered without a day starts at that hour, but the user finds it by its day.
-    With more prices on the day it is not clear which one is meant, so it is midnight.
-    """
-    starts = [
-        start for item in prices if item["from"]
-        and (start := _valid_since(item)).astimezone(midnight.tzinfo).date() == midnight.date()
-    ]
-    return starts[0] if len(starts) == 1 else midnight
+    new = {"from": midnight.astimezone(UTC).isoformat(), "price": price}
+    return sorted([*(dict(item) for item in prices if not same_day(item)), new], key=_valid_since)
 
 
 def running_costs(
