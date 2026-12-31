@@ -1,12 +1,15 @@
 """Polling, waiting after errors, and expired passwords."""
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, MAJOR_VERSION, MINOR_VERSION
+from homeassistant.core import CoreState
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
+from custom_components.usys_water.coordinator import UsysCoordinator
 from custom_components.usys_water.portal import Period, PortalAuthError, PortalConnectionError
 
 from .conftest import EMAIL, PASSWORD, meter
@@ -100,12 +103,105 @@ async def test_rejected_password_at_start_is_tried_twice_only(hass, entry, porta
     portal.get.side_effect = PortalAuthError("x")
     await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    # Every setup makes a new coordinator, which must know about the first attempt.
-    await hass.config_entries.async_reload(entry.entry_id)
+    await advance(hass, freezer, hours=2, minutes=11)
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert len(hass.config_entries.flow.async_progress()) == 1
     await advance(hass, freezer, hours=48)
     assert loads(portal) == 2
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+async def test_login_rejected_while_starting_waits(hass, entry, portal, freezer, recovers):
+    hass.set_state(CoreState.starting)
+    portal.get.side_effect = PortalAuthError("x")
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert loads(portal) == 1
+    # Home Assistant sets the entry up again as soon as it has started.
+    freezer.tick(timedelta(seconds=10))
+    hass.set_state(CoreState.running)
+    with patch.object(UsysCoordinator, "_async_update_data", autospec=True,
+                      side_effect=UsysCoordinator._async_update_data) as update:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert update.call_count == 1
+    assert loads(portal) == 1
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    await advance(hass, freezer, hours=1, minutes=59)
+    assert loads(portal) == 1
+    assert not hass.config_entries.flow.async_progress()
+    if recovers:
+        portal.get.side_effect = None
+    await advance(hass, freezer, minutes=12)
+    assert loads(portal) == 2
+    assert entry.state is (ConfigEntryState.LOADED if recovers else ConfigEntryState.SETUP_ERROR)
+    assert len(hass.config_entries.flow.async_progress()) == (0 if recovers else 1)
+
+
+@pytest.mark.parametrize("while_loaded", [True, False])
+async def test_manual_reload_logs_in_but_saved_options_do_not(hass, entry, portal, freezer, while_loaded):
+    if while_loaded:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        portal.get.side_effect = PortalAuthError("x")
+        await advance(hass, freezer, hours=6, minutes=15)
+    else:
+        portal.get.side_effect = PortalAuthError("x")
+        await hass.config_entries.async_setup(entry.entry_id)
+    calls = loads(portal)
+
+    async def save_options(interval):  # This reloads the entry too.
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(flow["flow_id"], {"interval_hours": interval})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert entry.options["interval_hours"] == interval
+
+    for interval in (7, 8):
+        await save_options(interval)
+        assert loads(portal) == calls
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert loads(portal) == calls + 1
+    # That was the one repeat, so the user is asked now.
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    await advance(hass, freezer, hours=48)
+    assert loads(portal) == calls + 1
+    # Saved options only ask again, another reload also logs in.
+    await save_options(9)
+    assert loads(portal) == calls + 1
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert loads(portal) == calls + 2
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    portal.get.side_effect = None
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize("form", ["reauth", "reconfigure"])
+async def test_accepted_password_ends_the_wait(hass, entry, portal, freezer, form):
+    portal.get.side_effect = PortalAuthError("x")
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert loads(portal) == 1
+    if form == "reauth":
+        flow = await entry.start_reauth_flow(hass)
+        user_input = {"password": "new"}
+    else:
+        flow = await entry.start_reconfigure_flow(hass)
+        user_input = {"email": EMAIL, "password": "new"}
+    # The form itself does not wait, and a password it rejects changes nothing.
+    portal.login.side_effect = PortalAuthError("x")
+    await hass.config_entries.flow.async_configure(flow["flow_id"], user_input)
+    assert portal.login.call_count == 1
+    await advance(hass, freezer, hours=1)
+    assert loads(portal) == 1
+    portal.login.side_effect = None
+    portal.get.side_effect = None
+    await hass.config_entries.flow.async_configure(flow["flow_id"], user_input)
+    await hass.async_block_till_done()
+    assert loads(portal) == 2
+    assert entry.state is ConfigEntryState.LOADED
 
 
 async def test_new_meter_is_tracked_automatically(hass, entry, portal, freezer):

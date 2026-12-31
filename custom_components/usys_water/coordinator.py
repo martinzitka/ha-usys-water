@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -36,11 +41,51 @@ _LOGGER = logging.getLogger(__name__)
 
 type UsysConfigEntry = ConfigEntry[UsysCoordinator]
 
-# Entries whose last login was rejected. Kept outside the coordinator, because every
-# attempt to set up an entry creates a new one, which would try the password forever.
-REJECTED: HassKey[set[str]] = HassKey(f"{DOMAIN}_rejected")
+
+@dataclass
+class RejectedLogin:
+    """A rejected login, which is repeated once, and then only when the user reloads."""
+
+    # Monotonic time, because the clock is often corrected while the system starts.
+    # Infinite after the second rejection.
+    retry_at: float
+    options: Mapping[str, Any]
+    stop_watching: CALLBACK_TYPE
+
+
+# Kept by entry and outside the coordinator, because every attempt to set up an entry
+# creates a new one, which would not know about the rejection.
+REJECTED: HassKey[dict[str, RejectedLogin]] = HassKey(f"{DOMAIN}_rejected")
 # Failed loads of older history in a row, by entry. Also survives a reload.
 HISTORY_FAILED: HassKey[dict[str, int]] = HassKey(f"{DOMAIN}_history_failed")
+
+
+def forget_rejected_login(hass: HomeAssistant, entry_id: str) -> None:
+    """Permit a login at once, and one repeat if it is rejected."""
+    if rejected := hass.data.get(REJECTED, {}).pop(entry_id, None):
+        rejected.stop_watching()
+
+
+def remember_rejected_login(hass: HomeAssistant, entry: UsysConfigEntry) -> None:
+    """Wait before the repeat, unless the user reloads the entry."""
+
+    @callback
+    def state_changed() -> None:
+        # Only a reload gets here. When Home Assistant repeats a failed setup by itself,
+        # the entry does not become "not loaded" in between.
+        if entry.state is not ConfigEntryState.NOT_LOADED:
+            return
+        if entry.options == rejected.options:
+            rejected.retry_at = 0
+        else:  # Reloaded only because of new options.
+            rejected.options = entry.options
+
+    rejected = RejectedLogin(
+        time.monotonic() + LOGIN_RETRY.total_seconds(),
+        entry.options,
+        entry.async_on_state_change(state_changed),
+    )
+    hass.data.setdefault(REJECTED, {})[entry.entry_id] = rejected
 
 
 def history_issue_id(entry_id: str) -> str:
@@ -88,16 +133,25 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
 
     async def _async_update_data(self) -> dict[str, Meter]:
         self.update_interval = self._next_interval()
-        rejected = self.hass.data.setdefault(REJECTED, set())
         entry_id = self.config_entry.entry_id
+        rejected = self.hass.data.get(REJECTED, {}).get(entry_id)
+        if rejected and rejected.retry_at == math.inf:
+            raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="invalid_auth")
+        # Home Assistant ignores the requested wait when setup fails during its start.
+        if rejected and (remaining := rejected.retry_at - time.monotonic()) > 0:
+            raise self._update_failed(
+                PortalAuthError("the login was rejected, waiting before one more attempt"),
+                timedelta(seconds=remaining),
+            )
         try:
             meters = await self.portal.async_get_meters()
         except PortalAuthError as err:
-            if entry_id in rejected:
+            if rejected:
+                rejected.retry_at = math.inf
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN, translation_key="invalid_auth"
                 ) from err
-            rejected.add(entry_id)
+            remember_rejected_login(self.hass, self.config_entry)
             self.portal.allow_login()
             raise self._update_failed(err, LOGIN_RETRY) from err
         except PortalError as err:
@@ -105,7 +159,7 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
             self._failures += 1
             raise self._update_failed(err, wait) from err
         self._failures = 0
-        rejected.discard(entry_id)
+        forget_rejected_login(self.hass, entry_id)
         self.found_meters = set(meters)
         excluded = self.config_entry.options.get(CONF_EXCLUDED_METERS, [])
         tracked = {name: meter for name, meter in meters.items() if name not in excluded}

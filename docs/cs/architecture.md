@@ -48,8 +48,11 @@ stejný, zdroj dat chytrých vodoměrů se ale může lišit:
 - Relaci používat, dokud platí; při chybách interval prodlužovat.
 - Odmítnuté přihlášení se zopakuje jednou, po 2 hodinách, protože potíže portálu mohou
   vypadat stejně jako špatné heslo. Po druhém odmítnutí se integrace zeptá uživatele
-  a přestane to zkoušet. Další opakování umožní jen úspěšné načtení nebo restart Home
-  Assistantu.
+  a sama to přestane zkoušet. Každé ruční opětovné načtení integrace zkusí přihlášení hned
+  jednou znovu. Uložení možností po odmítnutí další přihlášení nikdy nevyvolá, stejně jako to,
+  že Home Assistant hned po svém startu sám opakuje nezdařené nastavení. Úspěšné načtení,
+  přihlášení přijaté ve formuláři pro heslo nebo Překonfigurovat, nebo restart Home Assistantu
+  začíná znovu od začátku.
 
 ## Verze smlouvy
 

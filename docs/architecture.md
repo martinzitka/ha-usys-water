@@ -48,7 +48,10 @@ form matches across them, but the source of smart meter data can differ:
 - Reuse the session while it lasts; back off on errors.
 - A rejected login is repeated once, after 2 hours, because a portal in trouble can look
   the same as a wrong password. After a second rejection the integration asks the user and
-  stops. Only a successful load permits another repeat, or a restart of Home Assistant.
+  stops logging in by itself. Each manual reload of the integration tries once more, at once.
+  Saving the options never causes another login after a rejection, and neither does Home
+  Assistant repeating a failed setup right after its start. A successful load, a login
+  accepted in the password or Reconfigure form, or a restart of Home Assistant starts afresh.
 
 ## Contract versions
 
