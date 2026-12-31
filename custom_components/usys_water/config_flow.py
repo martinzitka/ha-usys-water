@@ -57,7 +57,7 @@ from .const import (
     OTHER_UTILITY,
     UTILITIES,
 )
-from .coordinator import UsysConfigEntry, create_session
+from .coordinator import UsysConfigEntry, create_session, forget_rejected_login
 from .portal import (
     PortalAuthError,
     PortalConnectionError,
@@ -299,6 +299,7 @@ class UsysConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input[CONF_PASSWORD],
             )
             if error is None:
+                forget_rejected_login(self.hass, entry.entry_id)
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
                 )
@@ -327,6 +328,7 @@ class UsysConfigFlow(ConfigFlow, domain=DOMAIN):
                 self.hass, action, entry.data[CONF_BASE_URL], email, user_input[CONF_PASSWORD]
             )
             if error is None:
+                forget_rejected_login(self.hass, entry.entry_id)
                 return self.async_update_reload_and_abort(
                     entry,
                     unique_id=unique_id,

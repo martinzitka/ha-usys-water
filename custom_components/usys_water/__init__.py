@@ -6,7 +6,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .const import CONF_EXCLUDED_METERS, DOMAIN
-from .coordinator import REJECTED, UsysConfigEntry, UsysCoordinator, forget_history_failures, meter_id
+from .coordinator import (
+    UsysConfigEntry,
+    UsysCoordinator,
+    forget_history_failures,
+    forget_rejected_login,
+    meter_id,
+)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
@@ -35,7 +41,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: UsysConfigEntry) -> boo
 
 async def async_remove_entry(hass: HomeAssistant, entry: UsysConfigEntry) -> None:
     """Forget what is kept outside the entry. Imported history stays."""
-    hass.data.get(REJECTED, set()).discard(entry.entry_id)
+    forget_rejected_login(hass, entry.entry_id)
     forget_history_failures(hass, entry.entry_id)
 
 
