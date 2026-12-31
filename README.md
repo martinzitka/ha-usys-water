@@ -69,15 +69,19 @@ greyed out. The integration calculates the costs itself:
 
 - The portal does not provide the price. You find it on your bill or in the utility's price
   list.
-- The first price covers all past use. For a later change, also fill in the day from which
-  the new price is valid. It can be in the past or in the future. Without a day, the new
-  price applies from now until the next planned change.
-- A price with a day replaces all prices entered for later days. That also corrects a change
-  entered late. To move the latest change to another day, enter the same price with the new
-  day. To cancel a planned change, enter the current price with the day of that change.
-- The options list all prices entered so far.
-- To correct a wrong price for the whole history, clear the field, save, and enter the right
-  one. Earlier price changes are then forgotten.
+- The options list all prices entered so far. Each is edited on its own and the others stay.
+- The first price has no date and covers all past use. While no price exists yet, the
+  one you enter becomes the first and its day is ignored.
+- **Add a price:** enter it with the day from which it applies, in the past or in the future.
+  Without a day, it applies from now until the next planned change.
+- **Correct a price:** enter the right one with the day of the existing price. For the first
+  price, leave the day empty and turn on **Applies from the beginning**.
+- **Delete a price:** select it under **Delete prices**. The first price can be deleted only
+  when no other price remains. That turns the cost calculation off.
+- **Move a price to another day:** delete it and enter it again with the new day. Both can be
+  done in one save, deletions are applied first.
+- An empty price field changes nothing.
+- After every change, the costs are recalculated from the resulting list, for past use too.
 - Fixed yearly charges are not included. All meters of one account share the price.
 
 ## Sensors

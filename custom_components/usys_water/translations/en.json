@@ -91,8 +91,10 @@
           "leak_window_hours": "Suspected leak: hours to check",
           "leak_tolerance_l": "Suspected leak: tolerance",
           "daily_limit_l": "Daily limit",
-          "price_per_m3": "Water price",
+          "price_per_m3": "New or changed water price",
           "price_valid_from": "Water price valid from",
+          "price_from_beginning": "Applies from the beginning",
+          "prices_to_delete": "Delete prices",
           "meters": "Meters"
         },
         "data_description": {
@@ -100,15 +102,19 @@
           "leak_window_hours": "Warns when water was used in every one of the last this many hours.",
           "leak_tolerance_l": "Hourly use up to this amount still counts as an hour without use.",
           "daily_limit_l": "Warns when more is used in a day. Leave empty to turn this warning off.",
-          "price_per_m3": "Total price per m³, including sewage and VAT, valid now. Leave empty to stop calculating costs and forget all prices.",
-          "price_valid_from": "The day from which a changed price applies, in the past or in the future. It replaces all prices entered for later days. Leave empty to apply a change from now until the next planned one. For the very first price the day is ignored, because it covers all past use.",
+          "price_per_m3": "Total price per m³, including sewage and VAT. Leave empty to keep the prices as they are.",
+          "price_valid_from": "The day from which the price applies, in the past or in the future. The day of a price already entered replaces that price; all others stay. Leave empty to apply the price from now until the next planned change. For the very first price the day is ignored, because it covers all past use.",
+          "price_from_beginning": "Replaces the first price, which has no day because it covers all earlier use. Leave the day empty.",
+          "prices_to_delete": "The selected prices are deleted before a new one is added, so a price can be moved to another day in one step. The first price, shown without a day, can be deleted only together with all others. Deleting all prices stops calculating costs.",
           "meters": "Meters that appear later, for example after a replacement, are added automatically."
         }
       }
     },
     "error": {
       "select_meter": "Choose at least one meter.",
-      "price_missing": "Enter the price that applies from this day."
+      "price_missing": "Enter the price to add or change.",
+      "day_not_allowed": "Leave the day empty for a price that applies from the beginning.",
+      "first_price_needed": "The first price covers all earlier use, so it can be deleted only when no other price remains. To change it, enter a price that applies from the beginning."
     }
   },
   "selector": {

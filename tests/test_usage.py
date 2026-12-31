@@ -5,13 +5,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from usage import (
-    current_price,
     highest_recent_day,
     last_complete_day,
     lowest_hour,
     month_to_date,
     running_costs,
-    updated_prices,
+    start_on_day,
+    with_price,
 )
 
 try:
@@ -132,33 +132,6 @@ def test_highest_recent_day_needs_midnights():
     assert highest_recent_day(cut, PRAGUE) is not None
 
 
-def test_price_history():
-    now = datetime(2027, 1, 1, 10, 20, tzinfo=UTC)
-    first = updated_prices([], 100, now)
-    assert first == [{"from": None, "price": 100}]
-    assert updated_prices(first, 100, now) == first
-    second = updated_prices(first, 120, now)
-    assert second == [*first, {"from": "2027-01-01T10:00:00+00:00", "price": 120}]
-    # A mistake corrected within the hour leaves no trace.
-    assert updated_prices(second, 130, now)[1:] == [{"from": "2027-01-01T10:00:00+00:00", "price": 130}]
-    assert updated_prices(second, None, now) == []
-
-
-def test_price_valid_from_a_day():
-    now = datetime(2027, 1, 10, 10, 20, tzinfo=UTC)
-    new_year = datetime(2027, 1, 1, tzinfo=PRAGUE)
-    first = [{"from": None, "price": 100}]
-    expected = [*first, {"from": "2026-12-31T23:00:00+00:00", "price": 120}]
-    assert updated_prices(first, 120, now, new_year) == expected
-    # Entered late without a date, then corrected.
-    late = updated_prices(first, 120, now)
-    assert late[-1]["from"] == "2027-01-10T10:00:00+00:00"
-    assert updated_prices(late, 120, now, new_year) == expected
-    # Taken back: the old price continues.
-    assert updated_prices(expected, 100, now, new_year) == first
-    assert updated_prices([], 100, now, new_year) == first
-
-
 def price_list(*items):
     """(None or month and day in 2027, price)"""
     return [{"from": day and datetime(2027, *day, tzinfo=UTC).isoformat(), "price": price}
@@ -166,32 +139,50 @@ def price_list(*items):
 
 
 @pytest.mark.parametrize(("price", "day", "expected"), [
-    # Without a day: from now (1 March) until the next planned change.
-    (100, None, [(None, 90), ((2, 1), 100), ((7, 1), 120)]),
-    (105, None, [(None, 90), ((2, 1), 100), ((3, 1), 105), ((7, 1), 120)]),
-    (120, None, [(None, 90), ((2, 1), 100), ((3, 1), 120)]),
-    # The same price with another day moves the change, later or earlier.
-    (120, (8, 1), [(None, 90), ((2, 1), 100), ((8, 1), 120)]),
-    (120, (6, 1), [(None, 90), ((2, 1), 100), ((6, 1), 120)]),
-    (100, (4, 1), [(None, 90), ((4, 1), 100)]),
-    # The current price with the day of the planned change cancels it.
-    (100, (7, 1), [(None, 90), ((2, 1), 100)]),
-    (130, (7, 1), [(None, 90), ((2, 1), 100), ((7, 1), 130)]),
-    (90, (1, 1), [(None, 90)]),
+    # Add: before, between and after the others, also with a price that already applies.
+    (80, (1, 1), [(None, 90), ((1, 1), 80), ((2, 1), 100), ((7, 1), 120)]),
+    (105, (3, 1), [(None, 90), ((2, 1), 100), ((3, 1), 105), ((7, 1), 120)]),
+    (120, (6, 30), [(None, 90), ((2, 1), 100), ((6, 30), 120), ((7, 1), 120)]),
+    (130, (8, 1), [(None, 90), ((2, 1), 100), ((7, 1), 120), ((8, 1), 130)]),
+    # Update.
+    (95, (2, 1), [(None, 90), ((2, 1), 95), ((7, 1), 120)]),
+    (100, (7, 1), [(None, 90), ((2, 1), 100), ((7, 1), 100)]),
+    (85, None, [(None, 85), ((2, 1), 100), ((7, 1), 120)]),
 ])
-def test_changing_a_planned_price(price, day, expected):
-    now = datetime(2027, 3, 1, 0, 30, tzinfo=UTC)
-    prices = price_list((None, 90), ((2, 1), 100), ((7, 1), 120))
-    valid_from = day and datetime(2027, *day, tzinfo=UTC)
-    assert updated_prices(prices, price, now, valid_from) == price_list(*expected)
-    assert prices == price_list((None, 90), ((2, 1), 100), ((7, 1), 120))
+def test_with_price(price, day, expected):
+    before = ((None, 90), ((2, 1), 100), ((7, 1), 120))
+    prices = price_list(*before)
+    start = day and datetime(2027, *day, tzinfo=UTC)
+    assert with_price(prices, price, start) == price_list(*expected)
+    assert prices == price_list(*before)
 
 
-def test_current_price():
-    prices = price_list((None, 90), ((2, 1), 100), ((7, 1), 120))
-    assert current_price([], datetime(2027, 1, 1, tzinfo=UTC)) is None
-    for month, price in ((1, 90), (2, 100), (6, 100), (7, 120)):
-        assert current_price(prices, datetime(2027, month, 1, tzinfo=UTC)) == price
+def test_the_only_price_has_no_start():
+    assert with_price([], 100, datetime(2027, 1, 1, tzinfo=UTC)) == price_list((None, 100))
+    assert with_price([], 100, None) == price_list((None, 100))
+
+
+def test_price_starts_with_a_whole_hour():
+    first = price_list((None, 100))
+    changed = with_price(first, 120, datetime(2027, 1, 1, 10, 20, tzinfo=UTC))
+    assert changed == [*first, {"from": "2027-01-01T10:00:00+00:00", "price": 120}]
+    # A mistake corrected within the hour leaves no trace.
+    corrected = with_price(changed, 130, datetime(2027, 1, 1, 10, 50, tzinfo=UTC))
+    assert corrected == [*first, {"from": "2027-01-01T10:00:00+00:00", "price": 130}]
+
+
+def test_start_on_day():
+    midnight = datetime(2027, 1, 10, tzinfo=PRAGUE)
+    late, later = (datetime(2027, 1, 10, hour, tzinfo=UTC) for hour in (10, 15))
+    # Still 10 January in UTC, but the next day in Prague.
+    next_day = datetime(2027, 1, 10, 23, tzinfo=UTC)
+    prices = with_price(price_list((None, 100)), 110, next_day)
+    assert start_on_day(prices, midnight) == midnight
+    # Entered without a day at 10:20, so it is found by its day.
+    prices = with_price(prices, 120, late)
+    assert start_on_day(prices, midnight) == late
+    # Two on one day: neither is replaced by a guess.
+    assert start_on_day(with_price(prices, 130, later), midnight) == midnight
 
 
 def test_running_costs():

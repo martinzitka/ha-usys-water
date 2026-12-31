@@ -13,6 +13,8 @@ CONF_METERS = "meters"
 # picked up by itself.
 CONF_EXCLUDED_METERS = "excluded_meters"
 CONF_PRICE = "price_per_m3"
+CONF_PRICE_DELETE = "prices_to_delete"
+CONF_PRICE_FIRST = "price_from_beginning"
 CONF_PRICE_FROM = "price_valid_from"
 # History of prices, oldest first: {"from": UTC time or None, "price": number}.
 # The first one has no start, so it covers all older water use.

@@ -9,6 +9,7 @@ from homeassistant.components.energy.validate import async_validate
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
 from homeassistant.components.recorder.tasks import ImportStatisticsTask
+from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.usys_water.portal import Period
@@ -35,12 +36,13 @@ async def changes(hass):
     return [round(row["change"], 6) for row in result.get(COST, [])]
 
 
-async def set_price(hass, entry, price, valid_from=None):
+async def set_price(hass, entry, price=None, valid_from=None, **more):
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    data = {"interval_hours": 6} | ({"price_per_m3": price} if price else {})
+    data = {"interval_hours": 6} | more | ({"price_per_m3": price} if price else {})
     if valid_from:
         data["price_valid_from"] = valid_from
-    await hass.config_entries.options.async_configure(result["flow_id"], data)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], data)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
 
@@ -77,12 +79,29 @@ async def test_new_price_can_apply_from_an_earlier_day(hass, entry, source):
     assert await changes(hass) == [0] + [1] * (old - 1) + [2] * (401 - old)
 
 
-async def test_clearing_the_price_starts_again(hass, entry, source, freezer):
+async def test_updating_the_first_price_corrects_the_history(hass, entry, source):
     await setup(hass, entry)
     await set_price(hass, entry, 1000)
-    await set_price(hass, entry, None)
-    assert "prices" not in entry.options
+    await set_price(hass, entry, 100, price_from_beginning=True)
+    assert await changes(hass) == [0] + [1] * 400
+
+
+async def test_deleting_a_price_corrects_the_history(hass, entry, source):
+    await setup(hass, entry)
     await set_price(hass, entry, 100)
+    await set_price(hass, entry, 200, "2025-10-01")
+    assert set(await changes(hass)) == {0, 1, 2}
+    await set_price(hass, entry, prices_to_delete=[entry.options["prices"][1]["from"]])
+    assert await changes(hass) == [0] + [1] * 400
+
+
+async def test_deleting_all_prices_turns_costs_off(hass, entry, source, freezer):
+    await setup(hass, entry)
+    await set_price(hass, entry, 100)
+    await set_price(hass, entry, prices_to_delete=["first"])
+    assert "prices" not in entry.options
+    source.now += 6
+    await advance(hass, freezer, hours=6, minutes=15)
     assert await changes(hass) == [0] + [1] * 400
 
 
