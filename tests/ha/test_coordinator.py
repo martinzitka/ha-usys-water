@@ -179,6 +179,44 @@ async def test_manual_reload_logs_in_but_saved_options_do_not(hass, entry, porta
     assert entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize("save_options", [False, True])
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_portal_offline_when_reloaded_after_two_rejections(
+    hass, entry, portal, freezer, accepted, save_options
+):
+    portal.get.side_effect = PortalAuthError("x")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    # An unreachable portal did not judge the password, so the attempt is not over.
+    portal.get.side_effect = PortalConnectionError("offline")
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    calls = loads(portal)
+    await advance(hass, freezer, hours=1)
+    assert loads(portal) > calls
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
+
+    portal.get.side_effect = None if accepted else PortalAuthError("x")
+    calls = loads(portal)
+    if save_options:  # Does not wait for the next retry.
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(flow["flow_id"], {"interval_hours": 7})
+        await hass.async_block_till_done(wait_background_tasks=True)
+    else:
+        await advance(hass, freezer, hours=1)
+    assert loads(portal) == calls + 1
+    if accepted:
+        assert entry.state is ConfigEntryState.LOADED
+        assert not hass.config_entries.flow.async_progress()
+        return
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(hass.config_entries.flow.async_progress()) == 1
+    await advance(hass, freezer, hours=48)
+    assert loads(portal) == calls + 1
+
+
 @pytest.mark.parametrize("form", ["reauth", "reconfigure"])
 async def test_accepted_password_ends_the_wait(hass, entry, portal, freezer, form):
     portal.get.side_effect = PortalAuthError("x")
