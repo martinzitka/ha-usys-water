@@ -167,6 +167,11 @@ ignores, and share only the sanitized copy, after checking it.
     uv run pytest          # portal client and tools
     tools/test_ha.sh       # inside Home Assistant, on Linux or WSL
 
+If you use the same folder from Windows and WSL, give uv in WSL its own environment. Otherwise it
+replaces the `.venv` made on Windows:
+
+    export UV_PROJECT_ENVIRONMENT="$HOME/.cache/usys-water-dev"
+
 ## Licence
 
 [MIT](LICENSE). Parts are adapted from other projects, see [third-party notices](THIRD_PARTY_NOTICES.md).

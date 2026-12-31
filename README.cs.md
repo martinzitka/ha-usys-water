@@ -167,6 +167,11 @@ git ignoruje, a sdílejte jen očištěnou kopii, a to až po kontrole.
     uv run pytest          # klient portálu a nástroje
     tools/test_ha.sh       # uvnitř Home Assistantu, na Linuxu nebo ve WSL
 
+Pokud stejnou složku používáte z Windows i z WSL, nastavte pro uv ve WSL vlastní prostředí. Jinak
+nahradí `.venv` vytvořené ve Windows:
+
+    export UV_PROJECT_ENVIRONMENT="$HOME/.cache/usys-water-dev"
+
 ## Licence
 
 [MIT](LICENSE). Části kódu vycházejí z jiných projektů, viz [oznámení třetích stran](THIRD_PARTY_NOTICES.md).
