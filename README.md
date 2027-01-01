@@ -39,9 +39,14 @@ install it the same way; your settings and history stay.
 1. Go to **Settings → Devices & services → Add integration** and search for **USYS**.
 2. Choose your utility and log in as on the portal.
 
-The load interval (1 to 24 hours, default 6), the leak warnings and the water price can be changed in the
-integration's options. To change the e-mail or password, choose **Reconfigure** in the
-integration's menu.
+The integration's options have three pages:
+
+- **General:** the load interval (1 to 24 hours, default 6) and, if your account has several
+  meters, which of them to use.
+- **Leak warnings:** see [below](#leak-warnings).
+- **Water prices:** see [Costs](#costs).
+
+To change the e-mail or password, choose **Reconfigure** in the integration's menu.
 
 ## Energy panel
 
@@ -62,27 +67,23 @@ Go to **Settings → Dashboards → Energy → Water consumption → Add water s
 Home Assistant does not allow a fixed price for imported statistics, so those choices are
 greyed out. The integration calculates the costs itself:
 
-1. Open the integration's options and enter the **water price** per m³, including sewage
-   and VAT.
+1. Open the integration's options, choose **Water prices** and add the price per m³,
+   including sewage and VAT. Leave its day empty.
 2. In the Energy panel, edit the water source, choose the option that uses a statistic
    **tracking total costs** and select **Water meter … cost**.
 
 - The portal does not provide the price. You find it on your bill or in the utility's price
   list.
-- The options list all prices entered so far. Each is edited on its own and the others stay.
-- The first price has no date and covers all past use. While no price exists yet, the
-  one you enter becomes the first and its day is ignored.
-- **Add a price:** enter it with the day from which it applies, in the past or in the future.
-  It is valid from the start of that day until the next change. Without a day, it applies
-  from today.
-- **Correct a price:** enter the right one with the day of the existing price. For the first
-  price, leave the day empty and turn on **Applies from the beginning**.
-- **Delete a price:** select it under **Delete prices**. The first price can be deleted only
-  when no other price remains. That turns the cost calculation off.
-- **Move a price to another day:** delete it and enter it again with the new day. Both can be
-  done in one save, deletions are applied first.
-- An empty price field changes nothing.
-- After every change, the costs are recalculated from the resulting list, for past use too.
+- The first price has no day and covers all earlier use. There is always exactly one such
+  price.
+- When the price changes, add another one with the day from which it applies, in the past or
+  in the future. It is valid from the start of that day until the next change.
+- To correct a price or move it to another day, edit it in the list. To delete it, remove it
+  from the list. Without any price, costs are not calculated.
+- Nothing is saved until you submit the page. The costs are then recalculated, for past use
+  too.
+- Prices entered with an hour in version 0.2.1 or older apply from the start of that day once
+  you save the page. If two of them share a day, remove one first.
 - Fixed yearly charges are not included. All meters of one account share the price.
 
 ## Sensors
@@ -104,7 +105,7 @@ the hourly statistic described above.
 
 Each meter also has these warnings. They show **Problem** or **OK**.
 
-| Warning | Problem when | Options |
+| Warning | Problem when | Options on the page **Leak warnings** |
 |---|---|---|
 | Suspected leak | Water was used in every one of the last 24 hours of readings | Number of hours; tolerance in litres (default 0) |
 | Excessive daily use | More than your limit was used in the last complete day, or already in the day after it | Daily limit; without one, this warning does not exist |

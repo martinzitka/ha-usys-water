@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.components.recorder import Recorder, migration
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import recorder as recorder_helper
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from sqlalchemy.orm import Session
@@ -26,6 +27,23 @@ PASSWORD = "Pri5erne-tajne"
 
 def meter(name="A 1", state="1.5"):
     return Meter(name, {datetime(2026, 12, 1, 10, tzinfo=UTC): Decimal(state)})
+
+
+async def open_page(hass, entry, page):
+    """Open one page of the options: general, leaks or prices."""
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    assert menu["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(menu["flow_id"], {"next_step_id": page})
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, page)
+    return result
+
+
+async def save_page(hass, entry, page, user_input):
+    """Open one page of the options and save it."""
+    result = await open_page(hass, entry, page)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
 
 
 @pytest.fixture(autouse=True)

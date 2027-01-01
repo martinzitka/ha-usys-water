@@ -12,13 +12,12 @@ CONF_METERS = "meters"
 # Excluded instead of selected meters are stored, so that a replacement meter is
 # picked up by itself.
 CONF_EXCLUDED_METERS = "excluded_meters"
-CONF_PRICE = "price_per_m3"
-CONF_PRICE_DELETE = "prices_to_delete"
-CONF_PRICE_FIRST = "price_from_beginning"
-CONF_PRICE_FROM = "price_valid_from"
 # History of prices, oldest first: {"from": UTC time or None, "price": number}.
 # The first one has no start, so it covers all older water use.
 CONF_PRICES = "prices"
+# Fields of one price in the form. There the start is a local day, missing for the first price.
+PRICE = "price"
+PRICE_FROM = "from"
 CONF_UTILITY = "utility"
 
 DEFAULT_INTERVAL = 6

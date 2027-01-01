@@ -85,36 +85,53 @@
     "step": {
       "init": {
         "title": "Nastavení",
-        "description": "Dosud zadané ceny vody, u změn se dnem, od kterého platí: {prices}",
+        "menu_options": {
+          "general": "Obecné",
+          "leaks": "Hlídání úniku",
+          "prices": "Ceny vody"
+        }
+      },
+      "general": {
+        "title": "Obecné",
         "data": {
           "interval_hours": "Načítat data každých",
-          "leak_window_hours": "Podezření na únik: počet hodin",
-          "leak_tolerance_l": "Podezření na únik: tolerance",
-          "daily_limit_l": "Denní limit",
-          "price_per_m3": "Nová nebo změněná cena vody",
-          "price_valid_from": "Cena vody platí od",
-          "price_from_beginning": "Platí od začátku",
-          "prices_to_delete": "Smazat ceny",
           "meters": "Vodoměry"
         },
         "data_description": {
           "interval_hours": "Každé načtení obsahuje všechny hodinové odečty od toho předchozího, takže delší interval neubírá na podrobnosti. Berte prosím ohled na portál.",
+          "meters": "Vodoměry, které přibudou později, například po výměně, se přidají automaticky."
+        }
+      },
+      "leaks": {
+        "title": "Hlídání úniku",
+        "description": "Data jsou několik hodin stará, takže tato upozornění před prasklým potrubím včas nevarují.",
+        "data": {
+          "leak_window_hours": "Podezření na únik: počet hodin",
+          "leak_tolerance_l": "Podezření na únik: tolerance",
+          "daily_limit_l": "Denní limit"
+        },
+        "data_description": {
           "leak_window_hours": "Upozorní, když v posledních tolika hodinách nebyla ani jedna bez odběru.",
           "leak_tolerance_l": "Hodina se spotřebou do tohoto množství se stále počítá jako hodina bez odběru.",
-          "daily_limit_l": "Upozorní, když denní spotřeba limit překročí. Prázdné pole upozornění vypne.",
-          "price_per_m3": "Celková cena za m³ včetně stočného a DPH. Prázdné pole ponechá ceny beze změny.",
-          "price_valid_from": "Cena platí od začátku tohoto dne, v minulosti i v budoucnosti. Když zadáte den už existující ceny, nahradíte ji; ostatní zůstanou. Prázdné pole znamená dnešek. U úplně první ceny se den nepoužije, protože platí pro celou dosavadní spotřebu.",
-          "price_from_beginning": "Nahradí první cenu, která nemá den, protože platí pro veškerou dřívější spotřebu. Den nechte prázdný.",
-          "prices_to_delete": "Vybrané ceny se smažou před přidáním nové, takže cenu přesunete na jiný den v jednom kroku. První cenu, uvedenou bez dne, lze smazat jen spolu se všemi ostatními. Smazání všech cen výpočet nákladů vypne.",
-          "meters": "Vodoměry, které přibudou později, například po výměně, se přidají automaticky."
+          "daily_limit_l": "Upozorní, když denní spotřeba limit překročí. Prázdné pole upozornění vypne."
+        }
+      },
+      "prices": {
+        "title": "Ceny vody",
+        "description": "Cenu nebo její den změníte úpravou řádku, cenu smažete odebráním řádku. Bez zadané ceny se náklady nepočítají. Dokud tuto stránku neodešlete, nic se neuloží. Potom se náklady přepočítají, i za dosavadní spotřebu.",
+        "data": {
+          "prices": "Ceny"
+        },
+        "data_description": {
+          "prices": "První cena nemá den, protože platí pro veškerou dřívější spotřebu. Každá další potřebuje den, od kterého platí. Pokud máte jen jednu cenu, nechte u ní den prázdný. Na pořadí řádků nezáleží."
         }
       }
     },
     "error": {
       "select_meter": "Vyberte alespoň jeden vodoměr.",
-      "price_missing": "Zadejte cenu, kterou chcete přidat nebo změnit.",
-      "day_not_allowed": "U ceny, která platí od začátku, nechte den prázdný.",
-      "first_price_needed": "První cena platí pro veškerou dřívější spotřebu, proto ji lze smazat, jen když nezůstane žádná jiná. Chcete-li ji změnit, zadejte cenu, která platí od začátku."
+      "several_first_prices": "Více cen nemá vyplněný den. Bez dne nechte jen první cenu a u každé další zadejte den, od kterého platí.",
+      "first_price_needed": "Pro spotřebu před nejstarším zadaným dnem chybí cena. Přidejte cenu bez dne. Den nelze vymazat, takže má-li být první některá z cen se dnem, smažte její řádek a přidejte ji znovu bez dne.",
+      "duplicate_day": "Dvě ceny platí od stejného dne. Jednu z nich odeberte, nebo změňte její den."
     }
   },
   "selector": {
@@ -122,6 +139,19 @@
       "options": {
         "vak_beroun": "VAK Beroun",
         "other": "Jiná (zadat adresu)"
+      }
+    },
+    "prices": {
+      "fields": {
+        "price": {
+          "name": "Cena",
+          "description": "Celková cena za m³ včetně stočného a DPH."
+        },
+        "from": {
+          "name": "Platí od",
+          "description": "Cena platí od začátku tohoto dne, v minulosti i v budoucnosti. Prázdné pole nechte jen u první ceny, která platí pro veškerou dřívější spotřebu.",
+          "overview_label": "Platí od {value}"
+        }
       }
     }
   },

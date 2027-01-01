@@ -9,6 +9,7 @@ from custom_components.usys_water import async_remove_config_entry_device
 from custom_components.usys_water.const import DOMAIN
 from custom_components.usys_water.portal import Meter, PortalConnectionError
 
+from .conftest import save_page
 from .test_coordinator import advance
 
 HOST = "zakaznik.vakberoun.cz"
@@ -69,10 +70,7 @@ async def test_deselected_meter_disappears(hass, entry, portal):
     portal.get.return_value = {name: long_meter(name) for name in ("A 1", "B 2")}
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {"interval_hours": 6, "meters": ["A 1"]})
-    await hass.async_block_till_done()
+    await save_page(hass, entry, "general", {"interval_hours": 6, "meters": ["A 1"]})
     assert state(hass, "B 2", "meter_reading") is None
     assert state(hass, "A 1", "meter_reading") is not None
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)

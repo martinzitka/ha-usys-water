@@ -8,6 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.usys_water.const import DOMAIN
 from custom_components.usys_water.portal import Meter, PortalConnectionError
 
+from .conftest import save_page
 from .test_coordinator import advance
 
 LAST = datetime(2026, 12, 3, 8, tzinfo=UTC)
@@ -87,8 +88,6 @@ async def test_daily_limit_is_turned_on_and_off_in_options(hass, entry, portal, 
     await start(hass, entry, portal, freezer, [10] * 60)
     assert state(hass, "excessive_daily_use") is None
     for limit, expected in (({"daily_limit_l": 100}, "on"), ({}, None)):
-        result = await hass.config_entries.options.async_init(entry.entry_id)
-        await hass.config_entries.options.async_configure(result["flow_id"], {"interval_hours": 6, **limit})
-        await hass.async_block_till_done()
+        await save_page(hass, entry, "leaks", {"leak_window_hours": 24, "leak_tolerance_l": 0, **limit})
         found = state(hass, "excessive_daily_use")
         assert (found.state if found else None) == expected
