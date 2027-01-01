@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any, Literal
@@ -79,6 +80,33 @@ LOGIN = vol.Schema(
 )
 
 
+class _PriceSelector(NumberSelector):
+    """A price. NaN would pass the limits, as no comparison with it is true."""
+
+    def __call__(self, data: Any) -> float:
+        value = super().__call__(data)
+        if not math.isfinite(value):
+            raise vol.Invalid("Price is not a finite number")
+        return value
+
+
+class _DaySelector(DateSelector):
+    """A day as text like 2027-01-01, whose midnight can be stored."""
+
+    def __call__(self, data: Any) -> str:
+        super().__call__(data)
+        try:
+            _start_of_day(data)
+        except (TypeError, ValueError, OverflowError) as err:
+            raise vol.Invalid("Not a usable day") from err
+        return data
+
+
+def _start_of_day(day: str) -> datetime:
+    """UTC time of the local midnight."""
+    return dt_util.start_of_local_day(date.fromisoformat(day)).astimezone(UTC)
+
+
 def _number(low: float, high: float, step: float | Literal["any"], unit: str) -> NumberSelector:
     return NumberSelector(
         NumberSelectorConfig(
@@ -100,11 +128,12 @@ def _meter_selector(meters: Iterable[str]) -> SelectSelector:
 
 def _prices_selector(currency: str) -> ObjectSelector:
     """A list of prices, each with its own dialog. The first price has no day."""
+    number = _number(0.01, 1_000_000, "any", f"{currency}/m³")
     return ObjectSelector(
         ObjectSelectorConfig(
             fields={
-                PRICE: {"selector": _number(0.01, 1_000_000, "any", f"{currency}/m³"), "required": True},
-                PRICE_FROM: {"selector": DateSelector()},
+                PRICE: {"selector": _PriceSelector(number.config), "required": True},
+                PRICE_FROM: {"selector": _DaySelector()},
             },
             multiple=True,
             label_field=PRICE,
@@ -130,21 +159,16 @@ def _prices_from_form(rows: Iterable[Mapping[str, Any]]) -> tuple[list[dict[str,
     """Form rows in any order as prices to store, oldest first. Return also an error key."""
     # The selector accepts a number sent as text and does not convert it.
     first = [float(row[PRICE]) for row in rows if not row.get(PRICE_FROM)]
-    dated = sorted(
-        (date.fromisoformat(row[PRICE_FROM]), float(row[PRICE])) for row in rows if row.get(PRICE_FROM)
-    )
+    dated = sorted((_start_of_day(row[PRICE_FROM]), float(row[PRICE])) for row in rows if row.get(PRICE_FROM))
     if len(first) > 1:
         return [], "several_first_prices"
     if dated and not first:
         return [], "first_price_needed"
-    if len({day for day, _ in dated}) < len(dated):
+    if len({start for start, _ in dated}) < len(dated):
         return [], "duplicate_day"
     return [
         *({"from": None, "price": price} for price in first),
-        *(
-            {"from": dt_util.start_of_local_day(day).astimezone(UTC).isoformat(), "price": price}
-            for day, price in dated
-        ),
+        *({"from": start.isoformat(), "price": price} for start, price in dated),
     ], None
 
 
@@ -408,6 +432,9 @@ class UsysOptionsFlow(OptionsFlowWithReload):
         else:
             # An emptied list can be missing in the input. Without prices, costs are not calculated.
             rows = user_input.get(CONF_PRICES, [])
+            if isinstance(rows, Mapping):
+                # The selector also accepts one row without a list.
+                rows = [rows]
             prices, error = _prices_from_form(rows)
             if error is None:
                 return self._save({CONF_PRICES: prices} if prices else {}, replaced=[CONF_PRICES])

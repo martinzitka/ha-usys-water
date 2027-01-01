@@ -1,4 +1,6 @@
 """Setup, options and re-authentication."""
+from datetime import date, datetime
+
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
@@ -281,7 +283,8 @@ async def test_prefilled_prices_can_be_saved_unchanged(entry, open_prices, send)
     ([{"price": 80}], [{**FIRST, "price": 80}]),
     # Any order
     ([ROW_JULY, ROW_FIRST, ROW_JANUARY], PRICES),
-    # Numbers sent as text by another client
+    # One row without a list, and numbers as text, sent by another client
+    ({"price": 80}, [{**FIRST, "price": 80}]),
     ([{"price": "100"}, {**ROW_JULY, "price": "130"}], [FIRST, JULY]),
     # The example from issue 4: the wrong day adds a price, but January stays.
     ([*ROWS, {"price": 120.5, "from": "2027-06-30"}],
@@ -320,7 +323,13 @@ async def test_price_errors_can_be_corrected(entry, open_prices, send, rows, err
 
 @pytest.mark.parametrize("row", [
     {"price": 0}, {"price": -5}, {"price": 1_000_001}, {"price": "x"}, {"from": "2027-02-01"},
-    {"price": 90, "from": "2027-02-30"},
+    {"price": 90, "from": "2027-02-30"}, {"price": float("nan")}, {"price": "NaN"},
+    {"price": 90, "from": date(2027, 2, 1)}, {"price": 90, "from": datetime(2027, 2, 1)},
+    # Other ISO forms, which Python can read but the frontend does not send
+    {"price": 90, "from": "20270101"}, {"price": 90, "from": "2027-W01-1"},
+    {"price": 90, "from": "2027-02-01T00:00:00"}, {"price": 90, "from": "2027-2-1"},
+    # Its midnight in Prague is before the first year in UTC.
+    {"price": 90, "from": "0001-01-01"},
 ])
 async def test_invalid_price_is_rejected(entry, open_prices, send, row):
     form = await open_prices()

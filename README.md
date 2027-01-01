@@ -74,8 +74,8 @@ greyed out. The integration calculates the costs itself:
 
 - The portal does not provide the price. You find it on your bill or in the utility's price
   list.
-- The first price has no day and covers all earlier use. There is always exactly one such
-  price.
+- The first price has no day and covers all earlier use. As long as there are any
+  prices, exactly one of them must have no day.
 - When the price changes, add another one with the day from which it applies, in the past or
   in the future. It is valid from the start of that day until the next change.
 - To correct a price or move it to another day, edit it in the list. To delete it, remove it

@@ -75,8 +75,8 @@ zašedlé. Náklady počítá sama integrace:
    celkové náklady**, a vyberte **Vodoměr … – náklady**.
 
 - Portál cenu neposkytuje. Najdete ji na faktuře nebo v ceníku vodárny.
-- První cena nemá den a platí pro veškerou dřívější spotřebu. Taková cena je vždy právě
-  jedna.
+- První cena nemá den a platí pro veškerou dřívější spotřebu. Pokud je zadaná aspoň
+  jedna cena, musí být bez dne právě jedna.
 - Když se cena změní, přidejte další se dnem, od kterého platí, v minulosti i v budoucnosti.
   Platí od začátku tohoto dne do další změny.
 - Chcete-li cenu opravit nebo přesunout na jiný den, upravte ji v seznamu. Smažete ji
