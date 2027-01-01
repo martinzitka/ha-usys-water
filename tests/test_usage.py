@@ -10,7 +10,6 @@ from usage import (
     lowest_hour,
     month_to_date,
     running_costs,
-    with_price,
 )
 
 try:
@@ -129,48 +128,6 @@ def test_highest_recent_day_needs_midnights():
         assert highest_recent_day(cut, PRAGUE) is None
     cut = {t: v for t, v in data.items() if t != midnight + timedelta(hours=5)}
     assert highest_recent_day(cut, PRAGUE) is not None
-
-
-def price_list(*items):
-    """(None or month and day in 2027, price)"""
-    return [{"from": day and datetime(2027, *day, tzinfo=UTC).isoformat(), "price": price}
-            for day, price in items]
-
-
-@pytest.mark.parametrize(("price", "day", "expected"), [
-    # Add: before, between and after the others, also with a price that already applies.
-    (80, (1, 1), [(None, 90), ((1, 1), 80), ((2, 1), 100), ((7, 1), 120)]),
-    (105, (3, 1), [(None, 90), ((2, 1), 100), ((3, 1), 105), ((7, 1), 120)]),
-    (120, (6, 30), [(None, 90), ((2, 1), 100), ((6, 30), 120), ((7, 1), 120)]),
-    (130, (8, 1), [(None, 90), ((2, 1), 100), ((7, 1), 120), ((8, 1), 130)]),
-    # Update.
-    (95, (2, 1), [(None, 90), ((2, 1), 95), ((7, 1), 120)]),
-    (100, (7, 1), [(None, 90), ((2, 1), 100), ((7, 1), 100)]),
-    (85, None, [(None, 85), ((2, 1), 100), ((7, 1), 120)]),
-])
-def test_with_price(price, day, expected):
-    before = ((None, 90), ((2, 1), 100), ((7, 1), 120))
-    prices = price_list(*before)
-    start = day and datetime(2027, *day, tzinfo=UTC)
-    assert with_price(prices, price, start) == price_list(*expected)
-    assert prices == price_list(*before)
-
-
-def test_the_only_price_has_no_start():
-    assert with_price([], 100, datetime(2027, 1, 1, tzinfo=UTC)) == price_list((None, 100))
-    assert with_price([], 100, None) == price_list((None, 100))
-
-
-def test_one_price_a_day():
-    midnight = datetime(2027, 1, 10, tzinfo=PRAGUE)
-    first, late, later, next_day = price_list((None, 100), ((1, 1), 110), ((1, 1), 120), ((1, 1), 130))
-    # Version 0.2.1 stored the hour. The last one is 10 January in UTC, but 11 January in Prague.
-    late["from"], later["from"], next_day["from"] = (
-        f"2027-01-10T{hour}:00:00+00:00" for hour in (10, 15, 23))
-    new = {"from": "2027-01-09T23:00:00+00:00", "price": 140}
-    for prices in ([first, next_day], [first, late, next_day], [first, late, later, next_day]):
-        assert with_price(prices, 140, midnight) == [first, new, next_day]
-    assert with_price([first, new, next_day], 150, midnight) == [first, {**new, "price": 150}, next_day]
 
 
 def test_running_costs():

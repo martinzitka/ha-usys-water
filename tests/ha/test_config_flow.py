@@ -1,4 +1,6 @@
 """Setup, options and re-authentication."""
+from datetime import date, datetime
+
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
@@ -12,7 +14,7 @@ from custom_components.usys_water.portal import (
     PortalNoDataError,
 )
 
-from .conftest import EMAIL, PASSWORD, URL, meter
+from .conftest import EMAIL, PASSWORD, URL, meter, open_page, save_page
 
 LOGIN = {"email": f" {EMAIL} ", "password": PASSWORD}
 
@@ -140,10 +142,22 @@ async def test_reconfigure_to_an_account_already_set_up(hass, entry, portal):
     assert entry.data["email"] == EMAIL
 
 
-async def test_options(hass, entry, portal):
+def suggested(result):
+    """Prefilled values of a form."""
+    return {str(key): key.description["suggested_value"] for key in result["data_schema"].schema
+            if key.description}
+
+
+async def test_options_menu(hass, entry, portal):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert (result["type"], result["step_id"]) == (FlowResultType.MENU, "init")
+    assert result["menu_options"] == ["general", "leaks", "prices"]
+
+
+async def test_general_options(hass, entry, portal):
     portal.get.return_value = {name: meter(name) for name in ("A 1", "B 2")}
     assert await hass.config_entries.async_setup(entry.entry_id)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await open_page(hass, entry, "general")
     for bad in (0, 25):
         with pytest.raises(InvalidData):
             await hass.config_entries.options.async_configure(
@@ -154,129 +168,198 @@ async def test_options(hass, entry, portal):
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"interval_hours": 12, "meters": ["A 1"]})
     await hass.async_block_till_done()
-    assert entry.options == {
-        "interval_hours": 12, "leak_window_hours": 24, "leak_tolerance_l": 0, "excluded_meters": ["B 2"]}
+    assert entry.options == {"interval_hours": 12, "excluded_meters": ["B 2"]}
     # Applied at once, without restarting Home Assistant.
     assert list(entry.runtime_data.data) == ["A 1"]
     assert 12 <= entry.runtime_data.update_interval.total_seconds() / 3600 < 12.2
+
+
+async def test_general_options_with_one_meter_or_offline(hass, entry, portal):
+    for error in (None, PortalConnectionError("x")):
+        portal.get.side_effect = error
+        await hass.config_entries.async_reload(entry.entry_id) if error else (
+            await hass.config_entries.async_setup(entry.entry_id))
+        result = await open_page(hass, entry, "general")
+        assert [str(key) for key in result["data_schema"].schema] == ["interval_hours"]
+        hass.config_entries.options.async_abort(result["flow_id"])
+    # Meters that cannot be offered offline stay excluded.
+    hass.config_entries.async_update_entry(entry, options={"interval_hours": 6, "excluded_meters": ["B 2"]})
+    await save_page(hass, entry, "general", {"interval_hours": 12})
+    assert entry.options == {"interval_hours": 12, "excluded_meters": ["B 2"]}
+
+
+async def test_leak_options(hass, entry, portal):
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await save_page(hass, entry, "leaks", {})
+    assert entry.options == {
+        "interval_hours": 6, "excluded_meters": [], "leak_window_hours": 24, "leak_tolerance_l": 0}
+    values = {"leak_window_hours": 12, "leak_tolerance_l": 0.5, "daily_limit_l": 300}
+    await save_page(hass, entry, "leaks", values)
+    assert entry.options == {"interval_hours": 6, "excluded_meters": [], **values}
+    assert suggested(await open_page(hass, entry, "leaks")) == values
 
 
 FIRST = {"from": None, "price": 100}
 JANUARY = {"from": "2026-12-31T23:00:00+00:00", "price": 120.5}
 JULY = {"from": "2027-06-30T22:00:00+00:00", "price": 130}
 PRICES = [FIRST, JANUARY, JULY]
+# The same prices in the form
+ROW_FIRST = {"price": 100}
+ROW_JANUARY = {"price": 120.5, "from": "2027-01-01"}
+ROW_JULY = {"price": 130, "from": "2027-07-01"}
+ROWS = [ROW_FIRST, ROW_JANUARY, ROW_JULY]
+
+
+@pytest.mark.parametrize(("page", "user_input", "changes"), [
+    ("general", {"interval_hours": 12, "meters": ["A 1", "B 2"]},
+     {"interval_hours": 12, "excluded_meters": []}),
+    ("leaks", {"leak_window_hours": 48, "leak_tolerance_l": 2, "daily_limit_l": 500},
+     {"leak_window_hours": 48, "leak_tolerance_l": 2, "daily_limit_l": 500}),
+    # An emptied field is not sent.
+    ("leaks", {"leak_window_hours": 12, "leak_tolerance_l": 1}, {"daily_limit_l": None}),
+    ("prices", {"prices": [ROW_FIRST]}, {"prices": [FIRST]}),
+    ("prices", {}, {"prices": None}),
+])
+async def test_each_page_keeps_the_other_options(hass, entry, portal, page, user_input, changes):
+    await hass.config.async_set_time_zone("Europe/Prague")
+    before = {"interval_hours": 6, "excluded_meters": ["B 2"], "leak_window_hours": 12,
+              "leak_tolerance_l": 1, "daily_limit_l": 300, "prices": PRICES}
+    hass.config_entries.async_update_entry(entry, options=before)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await save_page(hass, entry, page, user_input)
+    assert entry.options == {k: v for k, v in (before | changes).items() if v is not None}
 
 
 @pytest.fixture
-async def edit_prices(hass, entry, portal, freezer):
-    """Save the options form with the given prices stored. Return the flow result."""
-    freezer.move_to("2027-03-10T12:20:00+00:00")
+async def open_prices(hass, entry, portal):
+    """Open the page of prices with the given ones stored."""
     await hass.config.async_set_time_zone("Europe/Prague")
     hass.config.currency = "CZK"
+    assert await hass.config_entries.async_setup(entry.entry_id)
 
-    async def edit(user_input, prices=PRICES):
-        options = {k: v for k, v in entry.options.items() if k != "prices"}
+    async def open_with(prices=PRICES):
         hass.config_entries.async_update_entry(
-            entry, options=options | ({"prices": prices} if prices else {}))
-        result = await hass.config_entries.options.async_init(entry.entry_id)
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {"interval_hours": 6} | user_input)
+            entry, options=dict(entry.options) | ({"prices": prices} if prices else {}))
+        return await open_page(hass, entry, "prices")
+
+    return open_with
+
+
+@pytest.fixture
+def send(hass):
+    async def send(form, rows):
+        result = await hass.config_entries.options.async_configure(form["flow_id"], {"prices": rows})
         await hass.async_block_till_done()
         return result
 
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    return edit
+    return send
 
 
-async def test_price_form(hass, entry, edit_prices):
-    # Version 0.2.1 stored the hour of the change.
-    old = {"from": "2027-03-10T12:00:00+00:00", "price": 125}
-    hass.config_entries.async_update_entry(
-        entry, options={**entry.options, "prices": [FIRST, JANUARY, old]})
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["description_placeholders"] == {
-        "prices": "100, 120.5 (2027-01-01), 125 (2027-03-10) CZK/m³"}
-    schema = result["data_schema"].schema
-    keys = {str(key): key for key in schema}
-    # Prefilled, it could add a price by accident.
-    assert not keys["price_per_m3"].description
-    assert schema[keys["prices_to_delete"]].config["options"] == [
-        {"value": "first", "label": "100 CZK/m³"},
-        {"value": JANUARY["from"], "label": "120.5 CZK/m³ (2027-01-01)"},
-        {"value": old["from"], "label": "125 CZK/m³ (2027-03-10)"},
-    ]
+async def test_prefilled_prices_can_be_saved_unchanged(entry, open_prices, send):
+    form = await open_prices()
+    (selector,) = form["data_schema"].schema.values()
+    assert selector.config["fields"]["price"]["selector"].config["unit_of_measurement"] == "CZK/m³"
+    assert suggested(form) == {"prices": ROWS}
+    result = await send(form, suggested(form)["prices"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["prices"] == PRICES
 
 
-@pytest.mark.parametrize(("user_input", "expected"), [
-    # Other settings only
-    ({"interval_hours": 12}, PRICES),
+@pytest.mark.parametrize(("rows", "expected"), [
     # Add
-    ({"price_per_m3": 125, "price_valid_from": "2027-02-01"},
+    ([*ROWS, {"price": 125, "from": "2027-02-01"}],
      [FIRST, JANUARY, {"from": "2027-01-31T23:00:00+00:00", "price": 125}, JULY]),
-    ({"price_per_m3": 125}, [FIRST, JANUARY, {"from": "2027-03-09T23:00:00+00:00", "price": 125}, JULY]),
-    # Update
-    ({"price_per_m3": 125, "price_valid_from": "2027-01-01"}, [FIRST, {**JANUARY, "price": 125}, JULY]),
-    ({"price_per_m3": 90, "price_from_beginning": True}, [{**FIRST, "price": 90}, JANUARY, JULY]),
+    # Correct
+    ([ROW_FIRST, {**ROW_JANUARY, "price": 125}, ROW_JULY], [FIRST, {**JANUARY, "price": 125}, JULY]),
+    ([{"price": 90}, ROW_JANUARY, ROW_JULY], [{**FIRST, "price": 90}, JANUARY, JULY]),
     # Delete
-    ({"prices_to_delete": [JULY["from"]]}, [FIRST, JANUARY]),
-    ({"prices_to_delete": [JANUARY["from"], JULY["from"]]}, [FIRST]),
-    ({"prices_to_delete": ["first", JANUARY["from"], JULY["from"]]}, None),
+    ([ROW_FIRST, ROW_JANUARY], [FIRST, JANUARY]),
+    ([ROW_FIRST], [FIRST]),
+    ([], None),
     # Move
-    ({"prices_to_delete": [JULY["from"]], "price_per_m3": 130, "price_valid_from": "2027-08-01"},
+    ([ROW_FIRST, ROW_JANUARY, {**ROW_JULY, "from": "2027-08-01"}],
      [FIRST, JANUARY, {"from": "2027-07-31T22:00:00+00:00", "price": 130}]),
     # Start again
-    ({"prices_to_delete": ["first", JANUARY["from"], JULY["from"]], "price_per_m3": 80,
-      "price_valid_from": "2027-08-01"}, [{**FIRST, "price": 80}]),
+    ([{"price": 80}], [{**FIRST, "price": 80}]),
+    # Any order
+    ([ROW_JULY, ROW_FIRST, ROW_JANUARY], PRICES),
+    # One row without a list, and numbers as text, sent by another client
+    ({"price": 80}, [{**FIRST, "price": 80}]),
+    ([{"price": "100"}, {**ROW_JULY, "price": "130"}], [FIRST, JULY]),
     # The example from issue 4: the wrong day adds a price, but January stays.
-    ({"price_per_m3": 120.5, "price_valid_from": "2027-06-30"},
+    ([*ROWS, {"price": 120.5, "from": "2027-06-30"}],
      [FIRST, JANUARY, {"from": "2027-06-29T22:00:00+00:00", "price": 120.5}, JULY]),
 ])
-async def test_editing_prices(entry, edit_prices, user_input, expected):
-    result = await edit_prices(user_input)
+async def test_editing_prices(entry, open_prices, send, rows, expected):
+    result = await send(await open_prices(), rows)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options.get("prices") == expected
-    assert set(entry.options) - {"prices"} == {
-        "interval_hours", "leak_window_hours", "leak_tolerance_l", "excluded_meters"}
+    assert set(entry.options) - {"prices"} == {"interval_hours", "excluded_meters"}
 
 
-@pytest.mark.parametrize(("user_input", "errors"), [
-    ({"price_valid_from": "2027-02-01"}, {"price_per_m3": "price_missing"}),
-    ({"price_from_beginning": True}, {"price_per_m3": "price_missing"}),
-    ({"price_per_m3": 90, "price_from_beginning": True, "price_valid_from": "2027-02-01"},
-     {"price_valid_from": "day_not_allowed"}),
-    ({"prices_to_delete": ["first"]}, {"prices_to_delete": "first_price_needed"}),
-    ({"prices_to_delete": ["first", JULY["from"]], "price_per_m3": 90},
-     {"prices_to_delete": "first_price_needed"}),
-])
-async def test_price_errors_can_be_corrected(hass, entry, edit_prices, user_input, errors):
-    result = await edit_prices(user_input)
-    assert result["errors"] == errors
-    assert entry.options["prices"] == PRICES
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"interval_hours": 6})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-    assert entry.options["prices"] == PRICES
-
-
-async def test_entering_the_first_price(entry, edit_prices):
-    await edit_prices({"price_per_m3": 100, "price_valid_from": "2027-02-01"}, prices=None)
+async def test_entering_the_first_price(entry, open_prices, send):
+    form = await open_prices(None)
+    assert suggested(form) == {"prices": []}
+    await send(form, [ROW_FIRST])
     assert entry.options["prices"] == [FIRST]
 
 
-@pytest.mark.parametrize("day", [{}, {"price_valid_from": "2027-03-10"}])
-@pytest.mark.parametrize("start", ["2027-03-09T23:00:00+00:00", "2027-03-10T09:00:00+00:00"])
-async def test_updating_the_price_of_today(entry, edit_prices, day, start):
-    await edit_prices({"price_per_m3": 126} | day, prices=[FIRST, {"from": start, "price": 125}, JULY])
-    assert entry.options["prices"] == [FIRST, {"from": "2027-03-09T23:00:00+00:00", "price": 126}, JULY]
+@pytest.mark.parametrize(("rows", "error"), [
+    ([*ROWS, {"price": 90}], "several_first_prices"),
+    ([ROW_JANUARY, ROW_JULY], "first_price_needed"),
+    ([ROW_JANUARY], "first_price_needed"),
+    ([*ROWS, {"price": 90, "from": "2027-01-01"}], "duplicate_day"),
+])
+async def test_price_errors_can_be_corrected(entry, open_prices, send, rows, error):
+    result = await send(await open_prices(), rows)
+    assert result["errors"] == {"prices": error}
+    # The entered rows stay in the form.
+    assert suggested(result) == {"prices": rows}
+    assert entry.options["prices"] == PRICES
+    result = await send(result, [ROW_FIRST, ROW_JULY])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["prices"] == [FIRST, JULY]
 
 
-async def test_options_with_one_meter_or_offline(hass, entry, portal):
-    for error in (None, PortalConnectionError("x")):
-        portal.get.side_effect = error
-        await hass.config_entries.async_reload(entry.entry_id) if error else (
-            await hass.config_entries.async_setup(entry.entry_id))
-        result = await hass.config_entries.options.async_init(entry.entry_id)
-        assert [str(key) for key in result["data_schema"].schema] == [
-            "interval_hours", "leak_window_hours", "leak_tolerance_l", "daily_limit_l", "price_per_m3",
-            "price_valid_from"]
-        hass.config_entries.options.async_abort(result["flow_id"])
+@pytest.mark.parametrize("row", [
+    {"price": 0}, {"price": -5}, {"price": 1_000_001}, {"price": "x"}, {"from": "2027-02-01"},
+    {"price": 90, "from": "2027-02-30"}, {"price": float("nan")}, {"price": "NaN"},
+    {"price": 90, "from": date(2027, 2, 1)}, {"price": 90, "from": datetime(2027, 2, 1)},
+    # Other ISO forms, which Python can read but the frontend does not send
+    {"price": 90, "from": "20270101"}, {"price": 90, "from": "2027-W01-1"},
+    {"price": 90, "from": "2027-02-01T00:00:00"}, {"price": 90, "from": "2027-2-1"},
+    # Its midnight in Prague is before the first year in UTC.
+    {"price": 90, "from": "0001-01-01"},
+])
+async def test_invalid_price_is_rejected(entry, open_prices, send, row):
+    form = await open_prices()
+    with pytest.raises(InvalidData):
+        await send(form, [*ROWS, row])
+    assert entry.options["prices"] == PRICES
+
+
+@pytest.mark.parametrize(("start", "day", "midnight"), [
+    ("2027-03-10T09:00:00+00:00", "2027-03-10", "2027-03-09T23:00:00+00:00"),
+    # Already the next day in Prague
+    ("2027-03-10T23:30:00+00:00", "2027-03-11", "2027-03-10T23:00:00+00:00"),
+])
+async def test_price_stored_with_an_hour(entry, open_prices, send, start, day, midnight):
+    """Version 0.2.1 stored the hour of the change."""
+    form = await open_prices([FIRST, {"from": start, "price": 125}, JULY])
+    rows = suggested(form)["prices"]
+    assert rows == [ROW_FIRST, {"price": 125, "from": day}, ROW_JULY]
+    rows[1]["price"] = 126
+    await send(form, rows)
+    assert entry.options["prices"] == [FIRST, {"from": midnight, "price": 126}, JULY]
+
+
+async def test_two_prices_stored_on_one_day(entry, open_prices, send):
+    stored = [FIRST, *({"from": f"2027-03-10T{hour}:00:00+00:00", "price": price}
+                       for hour, price in (("09", 125), ("15", 126)))]
+    form = await open_prices(stored)
+    rows = suggested(form)["prices"]
+    result = await send(form, rows)
+    assert result["errors"] == {"prices": "duplicate_day"}
+    assert entry.options["prices"] == stored
+    await send(result, [rows[0], rows[2]])
+    assert entry.options["prices"] == [FIRST, {"from": "2027-03-09T23:00:00+00:00", "price": 126}]

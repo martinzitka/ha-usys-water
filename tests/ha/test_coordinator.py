@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from custom_components.usys_water.coordinator import UsysCoordinator
 from custom_components.usys_water.portal import Period, PortalAuthError, PortalConnectionError
 
-from .conftest import EMAIL, PASSWORD, meter
+from .conftest import EMAIL, PASSWORD, meter, save_page
 
 
 def loads(portal):
@@ -149,8 +149,7 @@ async def test_manual_reload_logs_in_but_saved_options_do_not(hass, entry, porta
     calls = loads(portal)
 
     async def save_options(interval):  # This reloads the entry too.
-        flow = await hass.config_entries.options.async_init(entry.entry_id)
-        await hass.config_entries.options.async_configure(flow["flow_id"], {"interval_hours": interval})
+        await save_page(hass, entry, "general", {"interval_hours": interval})
         await hass.async_block_till_done(wait_background_tasks=True)
         assert entry.options["interval_hours"] == interval
 
@@ -201,8 +200,7 @@ async def test_portal_offline_when_reloaded_after_two_rejections(
     portal.get.side_effect = None if accepted else PortalAuthError("x")
     calls = loads(portal)
     if save_options:  # Does not wait for the next retry.
-        flow = await hass.config_entries.options.async_init(entry.entry_id)
-        await hass.config_entries.options.async_configure(flow["flow_id"], {"interval_hours": 7})
+        await save_page(hass, entry, "general", {"interval_hours": 7})
         await hass.async_block_till_done(wait_background_tasks=True)
     else:
         await advance(hass, freezer, hours=1)

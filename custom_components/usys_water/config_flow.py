@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -17,11 +18,12 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
-    BooleanSelector,
     DateSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    ObjectSelector,
+    ObjectSelectorConfig,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -40,10 +42,6 @@ from .const import (
     CONF_LEAK_TOLERANCE,
     CONF_LEAK_WINDOW,
     CONF_METERS,
-    CONF_PRICE,
-    CONF_PRICE_DELETE,
-    CONF_PRICE_FIRST,
-    CONF_PRICE_FROM,
     CONF_PRICES,
     CONF_UTILITY,
     DEFAULT_INTERVAL,
@@ -55,6 +53,8 @@ from .const import (
     MIN_INTERVAL,
     MIN_LEAK_WINDOW,
     OTHER_UTILITY,
+    PRICE,
+    PRICE_FROM,
     UTILITIES,
 )
 from .coordinator import UsysConfigEntry, create_session, forget_rejected_login
@@ -66,7 +66,6 @@ from .portal import (
     UsysPortal,
     normalize_base_url,
 )
-from .usage import with_price
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,6 +80,33 @@ LOGIN = vol.Schema(
 )
 
 
+class _PriceSelector(NumberSelector):
+    """A price. NaN would pass the limits, as no comparison with it is true."""
+
+    def __call__(self, data: Any) -> float:
+        value = super().__call__(data)
+        if not math.isfinite(value):
+            raise vol.Invalid("Price is not a finite number")
+        return value
+
+
+class _DaySelector(DateSelector):
+    """A day as text like 2027-01-01, whose midnight can be stored."""
+
+    def __call__(self, data: Any) -> str:
+        super().__call__(data)
+        try:
+            _start_of_day(data)
+        except (TypeError, ValueError, OverflowError) as err:
+            raise vol.Invalid("Not a usable day") from err
+        return data
+
+
+def _start_of_day(day: str) -> datetime:
+    """UTC time of the local midnight."""
+    return dt_util.start_of_local_day(date.fromisoformat(day)).astimezone(UTC)
+
+
 def _number(low: float, high: float, step: float | Literal["any"], unit: str) -> NumberSelector:
     return NumberSelector(
         NumberSelectorConfig(
@@ -93,9 +119,6 @@ INTERVAL = vol.All(_number(MIN_INTERVAL, MAX_INTERVAL, 1, "h"), vol.Coerce(int))
 LEAK_WINDOW = vol.All(_number(MIN_LEAK_WINDOW, MAX_LEAK_WINDOW, 1, "h"), vol.Coerce(int))
 LEAK_TOLERANCE = _number(0, 1000, 0.1, "L")
 DAILY_LIMIT = _number(1, 1_000_000, 1, "L")
-# Stands for the first price in the list of prices to delete. The others have their start.
-FIRST_PRICE = "first"
-
 
 def _meter_selector(meters: Iterable[str]) -> SelectSelector:
     return SelectSelector(
@@ -103,51 +126,50 @@ def _meter_selector(meters: Iterable[str]) -> SelectSelector:
     )
 
 
-def _describe_price(item: Mapping[str, Any], unit: str = "") -> str:
-    """One price with its start, for example "120 CZK/m³ (2027-01-01)"."""
-    text = f"{item['price']:g}{unit}"
-    if item["from"]:
-        text += f" ({dt_util.as_local(datetime.fromisoformat(item['from'])).date()})"
-    return text
-
-
-def _describe_prices(prices: Iterable[Mapping[str, Any]], currency: str) -> str:
-    """All prices, for example "100, 120 (2027-01-01) CZK/m³"."""
-    text = ", ".join(_describe_price(item) for item in prices)
-    return f"{text} {currency}/m³" if text else "–"
-
-
-def _price_selector(prices: Iterable[Mapping[str, Any]], currency: str) -> SelectSelector:
-    options = [
-        SelectOptionDict(value=item["from"] or FIRST_PRICE, label=_describe_price(item, f" {currency}/m³"))
-        for item in prices
-    ]
-    return SelectSelector(
-        SelectSelectorConfig(options=options, multiple=True, mode=SelectSelectorMode.LIST)
+def _prices_selector(currency: str) -> ObjectSelector:
+    """A list of prices, each with its own dialog. The first price has no day."""
+    number = _number(0.01, 1_000_000, "any", f"{currency}/m³")
+    return ObjectSelector(
+        ObjectSelectorConfig(
+            fields={
+                PRICE: {"selector": _PriceSelector(number.config), "required": True},
+                PRICE_FROM: {"selector": _DaySelector()},
+            },
+            multiple=True,
+            label_field=PRICE,
+            description_field=PRICE_FROM,
+            translation_key=CONF_PRICES,
+        )
     )
 
 
-def _edit_prices(
-    prices: list[dict[str, Any]], user_input: Mapping[str, Any]
-) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """Delete the selected prices, then add or update one. Return the prices and form errors."""
-    price = user_input.get(CONF_PRICE)
-    day = user_input.get(CONF_PRICE_FROM)
-    first = user_input.get(CONF_PRICE_FIRST, False)
-    deleted = user_input.get(CONF_PRICE_DELETE, [])
-    errors = {}
-    if price is None and (day or first):
-        errors[CONF_PRICE] = "price_missing"
-    if day and first:
-        errors[CONF_PRICE_FROM] = "day_not_allowed"
-    kept = [item for item in prices if (item["from"] or FIRST_PRICE) not in deleted]
-    if kept and kept[0]["from"]:
-        errors[CONF_PRICE_DELETE] = "first_price_needed"
-    if errors or price is None:
-        return kept, errors
-    # Without a day the price applies from today.
-    midnight = None if first else dt_util.start_of_local_day(date.fromisoformat(day) if day else None)
-    return with_price(kept, price, midnight), errors
+def _prices_to_form(prices: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Stored prices as form rows, with the local day instead of the UTC time."""
+    rows = []
+    for item in prices:
+        row = {PRICE: item["price"]}
+        if item["from"]:
+            # Versions up to 0.2.1 stored the hour of the change. Only its day is kept.
+            row[PRICE_FROM] = dt_util.as_local(datetime.fromisoformat(item["from"])).date().isoformat()
+        rows.append(row)
+    return rows
+
+
+def _prices_from_form(rows: Iterable[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
+    """Form rows in any order as prices to store, oldest first. Return also an error key."""
+    # The selector accepts a number sent as text and does not convert it.
+    first = [float(row[PRICE]) for row in rows if not row.get(PRICE_FROM)]
+    dated = sorted((_start_of_day(row[PRICE_FROM]), float(row[PRICE])) for row in rows if row.get(PRICE_FROM))
+    if len(first) > 1:
+        return [], "several_first_prices"
+    if dated and not first:
+        return [], "first_price_needed"
+    if len({start for start, _ in dated}) < len(dated):
+        return [], "duplicate_day"
+    return [
+        *({"from": None, "price": price} for price in first),
+        *({"from": start.isoformat(), "price": price} for start, price in dated),
+    ], None
 
 
 async def _call_portal(
@@ -344,9 +366,19 @@ class UsysConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class UsysOptionsFlow(OptionsFlowWithReload):
-    """Change the interval, the leak rules, the prices and the tracked meters."""
+    """Change the settings. Each page saves only its own ones."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose what to change."""
+        return self.async_show_menu(step_id="init", menu_options=["general", "leaks", "prices"])
+
+    def _save(self, changes: Mapping[str, Any], replaced: Iterable[str] = ()) -> ConfigFlowResult:
+        """Store the changes. Replaced options that are not among them are removed."""
+        kept = {k: v for k, v in self.config_entry.options.items() if k not in replaced}
+        return self.async_create_entry(data=kept | changes)
+
+    async def async_step_general(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Change the interval and the tracked meters."""
         options = self.config_entry.options
         excluded = set(options.get(CONF_EXCLUDED_METERS, []))
         found: set[str] = set()
@@ -355,41 +387,61 @@ class UsysOptionsFlow(OptionsFlowWithReload):
         meters = found | excluded
         # Without a connection the meters are unknown; do not offer them.
         choose_meters = bool(found) and len(meters) > 1
-        prices = options.get(CONF_PRICES, [])
-        currency = self.hass.config.currency
         errors: dict[str, str] = {}
         if user_input is not None:
-            new_prices, errors = _edit_prices(prices, user_input)
             if choose_meters:
                 excluded = meters - set(user_input[CONF_METERS])
-            if choose_meters and not user_input[CONF_METERS]:
-                errors[CONF_METERS] = "select_meter"
-            if not errors:
-                # An emptied daily limit is not in the input, which turns its warning off.
-                separate = (CONF_METERS, CONF_PRICE, CONF_PRICE_DELETE, CONF_PRICE_FIRST, CONF_PRICE_FROM)
-                data = {k: v for k, v in user_input.items() if k not in separate}
-                data[CONF_EXCLUDED_METERS] = sorted(excluded)
-                if new_prices:
-                    data[CONF_PRICES] = new_prices
-                return self.async_create_entry(data=data)
-        schema: dict[Any, Any] = {
-            vol.Required(CONF_INTERVAL, default=DEFAULT_INTERVAL): INTERVAL,
-            vol.Required(CONF_LEAK_WINDOW, default=DEFAULT_LEAK_WINDOW): LEAK_WINDOW,
-            vol.Required(CONF_LEAK_TOLERANCE, default=DEFAULT_LEAK_TOLERANCE): LEAK_TOLERANCE,
-            vol.Optional(CONF_DAILY_LIMIT): DAILY_LIMIT,
-            vol.Optional(CONF_PRICE): _number(0.01, 1_000_000, "any", f"{currency}/m³"),
-            vol.Optional(CONF_PRICE_FROM): DateSelector(),
-        }
-        if prices:
-            schema[vol.Optional(CONF_PRICE_FIRST, default=False)] = BooleanSelector()
-            schema[vol.Optional(CONF_PRICE_DELETE)] = _price_selector(prices, currency)
+            if not choose_meters or user_input[CONF_METERS]:
+                return self._save(
+                    {CONF_INTERVAL: user_input[CONF_INTERVAL], CONF_EXCLUDED_METERS: sorted(excluded)}
+                )
+            errors[CONF_METERS] = "select_meter"
+        schema: dict[Any, Any] = {vol.Required(CONF_INTERVAL, default=DEFAULT_INTERVAL): INTERVAL}
         if choose_meters:
             schema[vol.Required(CONF_METERS, default=sorted(meters - excluded))] = _meter_selector(meters)
         return self.async_show_form(
-            step_id="init",
+            step_id="general",
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(schema), options if user_input is None else user_input
             ),
             errors=errors,
-            description_placeholders={"prices": _describe_prices(prices, currency)},
+        )
+
+    async def async_step_leaks(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Change the rules of the leak warnings."""
+        if user_input is not None:
+            # An emptied daily limit is not in the input, which turns its warning off.
+            return self._save(user_input, replaced=[CONF_DAILY_LIMIT])
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_LEAK_WINDOW, default=DEFAULT_LEAK_WINDOW): LEAK_WINDOW,
+                vol.Required(CONF_LEAK_TOLERANCE, default=DEFAULT_LEAK_TOLERANCE): LEAK_TOLERANCE,
+                vol.Optional(CONF_DAILY_LIMIT): DAILY_LIMIT,
+            }
+        )
+        return self.async_show_form(
+            step_id="leaks",
+            data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options),
+        )
+
+    async def async_step_prices(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Edit the list of water prices."""
+        errors: dict[str, str] = {}
+        if user_input is None:
+            rows = _prices_to_form(self.config_entry.options.get(CONF_PRICES, []))
+        else:
+            # An emptied list can be missing in the input. Without prices, costs are not calculated.
+            rows = user_input.get(CONF_PRICES, [])
+            if isinstance(rows, Mapping):
+                # The selector also accepts one row without a list.
+                rows = [rows]
+            prices, error = _prices_from_form(rows)
+            if error is None:
+                return self._save({CONF_PRICES: prices} if prices else {}, replaced=[CONF_PRICES])
+            errors[CONF_PRICES] = error
+        schema = vol.Schema({vol.Optional(CONF_PRICES): _prices_selector(self.hass.config.currency)})
+        return self.async_show_form(
+            step_id="prices",
+            data_schema=self.add_suggested_values_to_schema(schema, {CONF_PRICES: rows}),
+            errors=errors,
         )

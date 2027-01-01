@@ -86,31 +86,6 @@ def highest_recent_day(readings: Mapping[datetime, Decimal], tz: tzinfo) -> tupl
     return max((previous, max(start - before, ZERO)), current, key=lambda item: item[1])
 
 
-def _valid_since(change: Mapping[str, Any]) -> datetime:
-    return datetime.fromisoformat(change["from"]) if change["from"] else datetime.min.replace(tzinfo=UTC)
-
-
-def with_price(
-    prices: Sequence[Mapping[str, Any]], price: float, midnight: datetime | None
-) -> list[dict[str, Any]]:
-    """Add a price valid from a day, or replace the price of that day. Others stay.
-
-    The day is given by its local midnight. Without it, it is the first price, which covers
-    all older use. So does the only one.
-    """
-    if midnight is None or not prices:
-        return [{"from": None, "price": price}, *(dict(item) for item in prices[1:])]
-
-    def same_day(item: Mapping[str, Any]) -> bool:
-        # Compared by day, because versions up to 0.2.1 stored the hour of the change.
-        return bool(item["from"]) and (
-            _valid_since(item).astimezone(midnight.tzinfo).date() == midnight.date()
-        )
-
-    new = {"from": midnight.astimezone(UTC).isoformat(), "price": price}
-    return sorted([*(dict(item) for item in prices if not same_day(item)), new], key=_valid_since)
-
-
 def running_costs(
     totals: Iterable[tuple[datetime, float]], prices: Sequence[Mapping[str, Any]]
 ) -> dict[datetime, float]:

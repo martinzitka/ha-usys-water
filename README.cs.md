@@ -39,8 +39,14 @@ nainstalujte ji stejným způsobem; nastavení i historie zůstanou.
 1. Otevřete **Nastavení → Zařízení a služby → Přidat integraci** a vyhledejte **USYS**.
 2. Vyberte vodárnu a přihlaste se stejně jako na portálu.
 
-V možnostech integrace lze změnit interval načítání (1 až 24 hodin, výchozí 6), hlídání
-úniku a cenu vody. E-mail nebo heslo změníte volbou **Překonfigurovat** v nabídce integrace.
+Možnosti integrace mají tři stránky:
+
+- **Obecné:** interval načítání (1 až 24 hodin, výchozí 6) a u účtu s více vodoměry také
+  výběr těch, které se mají používat.
+- **Hlídání úniku:** viz [níže](#hlídání-úniku).
+- **Ceny vody:** viz [Náklady](#náklady).
+
+E-mail nebo heslo změníte volbou **Překonfigurovat** v nabídce integrace.
 
 ## Panel Energie
 
@@ -63,25 +69,22 @@ s číslem vašeho vodoměru. Je to jediný zdroj vody, který je potřeba přid
 Home Assistant u importovaných statistik neumožňuje zadat pevnou cenu, proto jsou tyto volby
 zašedlé. Náklady počítá sama integrace:
 
-1. Otevřete možnosti integrace a zadejte **cenu vody** za m³ včetně stočného a DPH.
+1. Otevřete možnosti integrace, zvolte **Ceny vody** a přidejte cenu za m³ včetně stočného
+   a DPH. Den nechte prázdný.
 2. V panelu Energie upravte zdroj vody, zvolte možnost se statistikou, která **sleduje
    celkové náklady**, a vyberte **Vodoměr … – náklady**.
 
 - Portál cenu neposkytuje. Najdete ji na faktuře nebo v ceníku vodárny.
-- Možnosti integrace vypisují všechny dosud zadané ceny. Každá se upravuje samostatně
-  a ostatní zůstávají beze změny.
-- První cena nemá datum a platí pro celou dosavadní spotřebu. Stane se jí cena, kterou
-  zadáte, když ještě žádná neexistuje, a vyplněný den se u ní nepoužije.
-- **Přidání ceny:** zadejte ji se dnem, od kterého platí, v minulosti i v budoucnosti. Platí
-  od začátku tohoto dne do další změny. Bez vyplněného dne platí od dneška.
-- **Oprava ceny:** zadejte správnou cenu se dnem, od kterého platí ta původní. U první ceny
-  nechte den prázdný a zapněte **Platí od začátku**.
-- **Smazání ceny:** vyberte ji v poli **Smazat ceny**. První cenu lze smazat, jen když žádná
-  další nezbývá. Výpočet nákladů se tím vypne.
-- **Přesun ceny na jiný den:** smažte ji a zadejte znovu s novým dnem. Obojí jde uložit
-  najednou, mazání se provede jako první.
-- Prázdné pole ceny nic nemění.
-- Po každé změně se náklady přepočítají podle výsledného seznamu, i za dosavadní spotřebu.
+- První cena nemá den a platí pro veškerou dřívější spotřebu. Pokud je zadaná aspoň
+  jedna cena, musí být bez dne právě jedna.
+- Když se cena změní, přidejte další se dnem, od kterého platí, v minulosti i v budoucnosti.
+  Platí od začátku tohoto dne do další změny.
+- Chcete-li cenu opravit nebo přesunout na jiný den, upravte ji v seznamu. Smažete ji
+  odebráním ze seznamu. Bez zadané ceny se náklady nepočítají.
+- Dokud stránku neodešlete, nic se neuloží. Potom se náklady přepočítají, i za dosavadní
+  spotřebu.
+- Ceny zadané s hodinou ve verzi 0.2.1 nebo starší začnou po uložení stránky platit od
+  začátku daného dne. Pokud dvě z nich připadají na stejný den, jednu nejdřív odeberte.
 - Pevné roční poplatky se nezapočítávají. Cena je společná pro všechny vodoměry účtu.
 
 ## Senzory
@@ -103,7 +106,7 @@ hodinovou statistiku popsanou výše.
 
 Každý vodoměr má také tato upozornění. Zobrazují stav **Problém** nebo **OK**.
 
-| Upozornění | Problém nastane, když | Možnosti |
+| Upozornění | Problém nastane, když | Možnosti na stránce **Hlídání úniku** |
 |---|---|---|
 | Podezření na únik | V posledních 24 hodinách odečtů nebyla ani jedna hodina bez odběru | Počet hodin; tolerance v litrech (výchozí 0) |
 | Nadměrná denní spotřeba | Spotřeba za poslední celý den, nebo už za následující neúplný den, překročila váš limit | Denní limit; bez něj toto upozornění neexistuje |

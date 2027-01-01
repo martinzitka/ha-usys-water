@@ -9,11 +9,12 @@ from homeassistant.components.energy.validate import async_validate
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
 from homeassistant.components.recorder.tasks import ImportStatisticsTask
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.usys_water.portal import Period
 
+from .conftest import save_page
 from .test_coordinator import advance
 from .test_history import ID, START, Portal, setup
 
@@ -36,20 +37,21 @@ async def changes(hass):
     return [round(row["change"], 6) for row in result.get(COST, [])]
 
 
-async def set_price(hass, entry, price=None, valid_from=None, **more):
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    data = {"interval_hours": 6} | more | ({"price_per_m3": price} if price else {})
-    if valid_from:
-        data["price_valid_from"] = valid_from
-    result = await hass.config_entries.options.async_configure(result["flow_id"], data)
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+def today():
+    return dt_util.now().date().isoformat()
+
+
+async def set_prices(hass, entry, first=None, *later):
+    """Save the whole list: the first price, then (price, day)."""
+    rows = [{"price": first}] if first else []
+    rows += [{"price": price, "from": day} for price, day in later]
+    await save_page(hass, entry, "prices", {"prices": rows})
 
 
 async def test_first_price_covers_stored_history(hass, entry, source):
     await setup(hass, entry)
     assert await changes(hass) == []
-    await set_price(hass, entry, 100)
+    await set_prices(hass, entry, 100)
     assert await changes(hass) == [0] + [1] * 400
     # Calculated from the stored statistic, without loading the history again.
     assert source.periods.count(Period.YEAR) == 1
@@ -58,8 +60,9 @@ async def test_first_price_covers_stored_history(hass, entry, source):
 async def test_new_price_applies_from_today(hass, entry, source, freezer):
     await hass.config.async_set_time_zone("UTC")
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
-    await set_price(hass, entry, 200)  # Changed at 2:00, the latest reading is from midnight.
+    await set_prices(hass, entry, 100)
+    # Changed at 2:00, the latest reading is from midnight.
+    await set_prices(hass, entry, 100, (200, today()))
     assert await changes(hass) == [0] + [1] * 400
     source.now += 6
     await advance(hass, freezer, hours=6, minutes=15)
@@ -70,11 +73,11 @@ async def test_new_price_applies_from_today(hass, entry, source, freezer):
 async def test_new_price_can_apply_from_an_earlier_day(hass, entry, source):
     await hass.config.async_set_time_zone("Europe/Prague")
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
-    await set_price(hass, entry, 200)  # Entered late, so only today is charged at the new price.
+    await set_prices(hass, entry, 100)
+    # Entered late, so only today is charged at the new price.
+    await set_prices(hass, entry, 100, (200, today()))
     assert await changes(hass) == [0] + [1] * 398 + [2] * 2
-    await set_price(hass, entry, 200, "2025-10-01")
-    assert "price_valid_from" not in entry.options
+    await set_prices(hass, entry, 100, (200, "2025-10-01"))
     # History starts on 25 September at 7:00 UTC, October in Prague on 30 September at 22:00 UTC.
     old = 5 * 24 + 22 - 7
     assert await changes(hass) == [0] + [1] * (old - 1) + [2] * (401 - old)
@@ -82,24 +85,24 @@ async def test_new_price_can_apply_from_an_earlier_day(hass, entry, source):
 
 async def test_updating_the_first_price_corrects_the_history(hass, entry, source):
     await setup(hass, entry)
-    await set_price(hass, entry, 1000)
-    await set_price(hass, entry, 100, price_from_beginning=True)
+    await set_prices(hass, entry, 1000)
+    await set_prices(hass, entry, 100)
     assert await changes(hass) == [0] + [1] * 400
 
 
 async def test_deleting_a_price_corrects_the_history(hass, entry, source):
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
-    await set_price(hass, entry, 200, "2025-10-01")
+    await set_prices(hass, entry, 100)
+    await set_prices(hass, entry, 100, (200, "2025-10-01"))
     assert set(await changes(hass)) == {0, 1, 2}
-    await set_price(hass, entry, prices_to_delete=[entry.options["prices"][1]["from"]])
+    await set_prices(hass, entry, 100)
     assert await changes(hass) == [0] + [1] * 400
 
 
 async def test_deleting_all_prices_turns_costs_off(hass, entry, source, freezer):
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
-    await set_price(hass, entry, prices_to_delete=["first"])
+    await set_prices(hass, entry, 100)
+    await set_prices(hass, entry)
     assert "prices" not in entry.options
     source.now += 6
     await advance(hass, freezer, hours=6, minutes=15)
@@ -109,7 +112,7 @@ async def test_deleting_all_prices_turns_costs_off(hass, entry, source, freezer)
 async def test_restart_and_corrections(hass, entry, source, freezer):
     source.missing = {350}
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
+    await set_prices(hass, entry, 100)
     before = await changes(hass)
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -121,7 +124,7 @@ async def test_restart_and_corrections(hass, entry, source, freezer):
 
 async def test_costs_do_not_wait_for_slow_storage(hass, entry, source, freezer):
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
+    await set_prices(hass, entry, 100)
     await changes(hass)
     source.now += 6
     run = ImportStatisticsTask.run
@@ -146,7 +149,7 @@ async def test_costs_do_not_wait_for_slow_storage(hass, entry, source, freezer):
 async def test_accepted_by_the_energy_panel(hass, entry, source):
     hass.config.currency = "CZK"
     await setup(hass, entry)
-    await set_price(hass, entry, 100)
+    await set_prices(hass, entry, 100)
     await changes(hass)
     found = await get_instance(hass).async_add_executor_job(list_statistic_ids, hass)
     cost = next(item for item in found if item["statistic_id"] == COST)
