@@ -14,6 +14,7 @@ from portal import (
     PortalConnectionError,
     PortalFormatError,
     PortalNoDataError,
+    PortalPartialError,
     UsysPortal,
     normalize_base_url,
     parse_readings,
@@ -42,6 +43,8 @@ class FakePortal:
         self.places = [{"A 1": [(12, 1, 10, "1.5"), (12, 1, 11, "1.6")]}]
         self.sessions, self.logins, self.reads, self.period = {}, 0, [], "M"
         self.login_redirect, self.status, self.server = None, 200, None
+        # (place, metering point) whose yearly data fail -> what else happens then.
+        self.broken, self.requests = {}, 0
         self.app = web.Application()
         self.app.router.add_route("*", "/{path:.*}", self.handle)
 
@@ -56,7 +59,15 @@ class FakePortal:
     def link(self, target, arg=""):
         return f'<a href="javascript:__doPostBack(&#39;{target}&#39;,&#39;{arg}&#39;)">x</a>'
 
+    def fails(self, place, point):
+        if self.period != "Y" or (place, point) not in self.broken:
+            return False
+        if action := self.broken[place, point]:
+            action()
+        return True
+
     async def handle(self, request):
+        self.requests += 1
         if self.status != 200:
             return web.Response(status=self.status, text="secret page")
         path = request.path.strip("/").lower() or "default.aspx"
@@ -78,6 +89,8 @@ class FakePortal:
                                  "ctl00$ctl00$ctl00$")
             if path == "userdata/profiledata.aspx":
                 self.reads.append(self.sessions[sid])
+                if self.fails(self.sessions[sid], 0):
+                    return web.Response(status=500, text="secret page")
                 periods = "".join(f'<option value="{p}"{" selected" * (p == self.period)}>' for p in "WMYU")
                 points = "".join(f'<option value="{i}">' for i in range(len(place)))
                 return self.form("ProfileData.aspx",
@@ -101,9 +114,10 @@ class FakePortal:
         if path == "userdata/maininfo.aspx":
             return self.redirect("Userdata%2fProfileData.aspx")
         self.period = data[FILTER + "edGraphLength"]
-        place = self.places[self.sessions[sid]]
-        return web.Response(text="1|#||4|5|updatePanel|x|" + self.chart(
-            place, int(data.get(FILTER + "edMeteringPoint", 0))))
+        place, point = self.places[self.sessions[sid]], int(data.get(FILTER + "edMeteringPoint", 0))
+        if self.fails(self.sessions[sid], point):
+            return web.Response(status=500, text="secret page")
+        return web.Response(text="1|#||4|5|updatePanel|x|" + self.chart(place, point))
 
     def chart(self, place, index):
         if not place:
@@ -198,6 +212,100 @@ async def test_period_is_changed_only_when_needed(fake, connect):
     assert fake.period == "Y"
     assert len((await client.async_get_meters())["A 1"].readings) == 2
     assert fake.period == "M"
+
+
+OLD, NEW = [(12, 1, 9, "1.4")], [(12, 1, 10, "1.5")]
+# An old contract version: nothing in the regular period, only older readings.
+SILENT = []
+
+
+@pytest.mark.parametrize(("places", "broken", "complete"), [
+    ([{"A 1": NEW}, {"B 2": NEW}], [(1, 0)], {"A 1"}),
+    ([{"A 1": NEW}, {"B 2": NEW}], [(0, 0)], {"B 2"}),
+    ([{"A 1": NEW}, {"B 2": NEW}], [(0, 0), (1, 0)], set()),
+    # Any failed row of a meter holds it back, whichever of its other rows were read.
+    ([{"A 1": OLD}, {"A 1": NEW}, {"B 2": NEW}], [(0, 0)], {"B 2"}),
+    ([{"A 1": OLD}, {"A 1": NEW}, {"B 2": NEW}], [(1, 0)], {"B 2"}),
+    # Failed after the first of two metering points.
+    ([{"A 1": NEW, "B 2": NEW}, {"C 3": NEW}], [(0, 1)], {"C 3"}),
+    # A row that can be read does not matter, even if nobody knew its meter.
+    ([{"A 1": SILENT}, {"A 1": NEW}, {"B 2": NEW}], [(2, 0)], {"A 1"}),
+])
+async def test_failed_place_holds_back_only_its_meters(fake, connect, places, broken, complete):
+    fake.places = places
+    client = connect()
+    everything = set(await client.async_get_meters())
+    fake.broken = dict.fromkeys(broken)
+    with pytest.raises(PortalPartialError, match="500") as error:
+        await client.async_get_meters(Period.YEAR)
+    assert set(error.value.meters) == complete
+    assert all(min(m.readings).month == 1 for m in error.value.meters.values())
+    fake.broken = {}
+    assert set(await client.async_get_meters()) == everything  # Regular reads are not affected.
+    assert set(await client.async_get_meters(Period.YEAR)) == everything
+    assert fake.logins == 1
+
+
+@pytest.mark.parametrize(("places", "regular_reads", "broken"), [
+    ([{"A 1": NEW}, {"B 2": NEW}], 0, (1, 0)),
+    ([{"A 1": SILENT}, {"A 1": NEW}, {"B 2": NEW}], 1, (0, 0)),
+    ([{"B 2": NEW, "A 1": SILENT}, {"A 1": NEW}], 1, (0, 0)),
+    ([{"A 1": NEW}, {}], 1, None),
+    # The second regular read skips the old row, so its meter is no longer certain.
+    ([{"A 1": OLD}, {"A 1": NEW}, {"B 2": NEW}], 2, (0, 0)),
+])
+async def test_failed_row_of_unknown_meter_holds_back_all(fake, connect, places, regular_reads, broken):
+    fake.places = places
+    client = connect()
+    for _ in range(regular_reads):
+        await client.async_get_meters()
+    if broken is None:  # The place without a smart meter got one.
+        fake.places, broken = [{"A 1": NEW}, {"B 2": NEW}], (1, 0)
+    fake.broken = {broken: None}
+    with pytest.raises(PortalConnectionError, match="500"):
+        await client.async_get_meters(Period.YEAR)
+
+
+async def test_changed_list_makes_rows_unknown(fake, connect):
+    fake.places = [{"A 1": NEW}, {"B 2": NEW}]
+    client = connect()
+    await client.async_get_meters()
+    fake.places = [{"A 1": NEW}, {"A 1": OLD}, {"B 2": NEW}]
+    fake.broken = {(1, 0): None}
+    with pytest.raises(PortalConnectionError):
+        await client.async_get_meters(Period.YEAR)
+
+
+@pytest.mark.parametrize("place", [0, 1])
+@pytest.mark.parametrize("trouble", ["session", "portal", "list"])
+async def test_trouble_of_the_whole_portal_is_not_partial(fake, connect, place, trouble):
+    fake.places = [{"A 1": NEW}, {"B 2": NEW}]
+    client = connect()
+    await client.async_get_meters()
+    at_failure = []
+
+    def action():
+        at_failure.append(fake.requests)
+        if trouble == "session":
+            fake.sessions.clear()
+        elif trouble == "portal":
+            fake.status = 503
+        else:
+            fake.places.append({})
+
+    fake.broken = {(place, 0): action}
+    with pytest.raises(PortalConnectionError):
+        await client.async_get_meters(Period.YEAR)
+    assert fake.logins == 1
+    assert fake.requests == at_failure[0] + 1  # One look at the list, then stop.
+
+
+async def test_row_without_its_older_readings_holds_back_the_meter(fake, connect):
+    fake.places = [{"A 1": NEW}, {"A 1": OLD}, {"B 2": NEW}]
+    client = connect()
+    await client.async_get_meters()
+    fake.places[1] = {}
+    assert set(await client.async_get_meters(Period.YEAR)) == {"B 2"}
 
 
 async def test_no_smart_meter(fake, connect):

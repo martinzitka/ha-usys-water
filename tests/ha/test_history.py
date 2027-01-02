@@ -16,7 +16,7 @@ from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.usys_water.const import DOMAIN
-from custom_components.usys_water.portal import Meter, Period, PortalConnectionError
+from custom_components.usys_water.portal import Meter, Period, PortalConnectionError, PortalPartialError
 
 from .test_coordinator import advance
 
@@ -199,6 +199,45 @@ async def test_meter_missing_from_yearly_data_is_not_stored_yet(hass, entry, sou
     complete = True
     await advance(hass, freezer, hours=6, minutes=15)
     assert await stored() == {ID: 401, new: 401}
+
+
+async def test_failed_place_does_not_stop_others(hass, entry, source, portal, freezer):
+    new = "usys_water:zakaznik_vakberoun_cz_new_2"
+    issue = (DOMAIN, f"history_failed_{entry.entry_id}")
+    fails = True
+
+    async def load(period=Period.MONTH):
+        meters = await source.get(period)
+        if period is Period.YEAR and fails:
+            raise PortalPartialError("offline", meters)
+        return meters | {"NEW 2": Meter("NEW 2", dict(meters["A 1"].readings))}
+
+    async def stored():
+        await rows(hass)
+        found = await get_instance(hass).async_add_executor_job(
+            statistics_during_period, hass, START - timedelta(days=5), None, {ID, new}, "hour", None,
+            {"state", "sum"})
+        return {key: compact(value) for key, value in found.items()}
+
+    portal.get.side_effect = load
+    await setup(hass, entry)
+    first = await stored()
+    assert list(first) == [ID]
+    assert len(first[ID]) == 401
+    assert first[ID][0][1:] == (10, 0)
+    # Counted once per load, also when the other meter was imported or needs nothing.
+    for reported in (False, True):
+        assert ir.async_get(hass).async_get_issue(*issue) is None
+        source.now += 6
+        await advance(hass, freezer, hours=6, minutes=15)
+        assert (ir.async_get(hass).async_get_issue(*issue) is not None) is reported
+    assert {key: len(value) for key, value in (await stored()).items()} == {ID: 413}
+    fails = False
+    await advance(hass, freezer, hours=6, minutes=15)
+    last = await stored()
+    assert len(last[ID]) == 413
+    assert last[new] == last[ID]  # The same readings, so also the same starting point.
+    assert ir.async_get(hass).async_get_issue(*issue) is None
 
 
 async def test_monthly_totals(hass, entry, source):

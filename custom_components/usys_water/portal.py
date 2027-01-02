@@ -60,6 +60,14 @@ class PortalNoDataError(PortalError):
     """Login works, but no smart meter readings were found."""
 
 
+class PortalPartialError(PortalError):
+    """Some consumption places could not be read. Carries only meters read completely."""
+
+    def __init__(self, message: str, meters: dict[str, Meter]) -> None:
+        super().__init__(message)
+        self.meters = meters
+
+
 class Period(StrEnum):
     """Periods offered by the portal."""
 
@@ -163,6 +171,13 @@ def _one(names, ending: str) -> str:
     return found.pop()
 
 
+def _place_rows(page: _Page) -> list[str]:
+    return sorted(
+        {arg for _, arg in _POSTBACK.findall(unescape(page.text)) if re.fullmatch(r"Show\$\d+", arg)},
+        key=lambda arg: int(arg[5:]),
+    )
+
+
 def _is_login_page(text: str) -> bool:
     return "$edPassword" in text
 
@@ -231,6 +246,8 @@ class UsysPortal:
         self.login_count = 0
         # Rows of the place list worth reading, once known (see _read_places).
         self._rows: tuple[int, list[str]] | None = None
+        # Meters of each row in the last regular read. Only rows where they are certain.
+        self._owners: dict[str, set[str]] = {}
 
     async def async_check_portal(self) -> None:
         """Check, without credentials, that the address is an InternetUSYS portal."""
@@ -248,7 +265,10 @@ class UsysPortal:
         self._rejected = False
 
     async def async_get_meters(self, period: Period = Period.MONTH) -> dict[str, Meter]:
-        """Read all meters of the account, logging in only when needed."""
+        """Read all meters of the account, logging in only when needed.
+
+        With Period.YEAR, a failure of single places raises PortalPartialError.
+        """
         async with self._lock:
             page = await self._get(urljoin(self._base, PLACE_LIST)) if self._signed_in else None
             if page is None or _is_login_page(page.text):
@@ -283,18 +303,22 @@ class UsysPortal:
 
     async def _read_places(self, page: _Page, period: Period) -> dict[str, Meter]:
         meters: dict[str, Meter] = {}
-        rows = sorted(
-            {arg for _, arg in _POSTBACK.findall(unescape(page.text)) if re.fullmatch(r"Show\$\d+", arg)},
-            key=lambda arg: int(arg[5:]),
-        )
+        rows = _place_rows(page)
         if not rows:
             # Some portals open the only place directly.
-            _merge(meters, await self._read_place(page, period))
+            _merge(meters, (await self._read_place(page, period))[0])
         # The list repeats a place for every version of its contract. Read all rows
         # once, then only those that delivered the freshest data of some meter.
         wanted = rows
         if self._rows and self._rows[0] == len(rows) and period is not Period.YEAR:
             wanted = self._rows[1]
+        # Rows have no identity of their own and may shift, so what is known about them is
+        # used only once, by the yearly read that follows a regular one.
+        known = self._owners if self._rows and self._rows[0] == len(rows) else {}
+        self._owners = {}
+        owners: dict[str, set[str]] = {}
+        held: set[str] = set()  # Meters whose readings may be incomplete.
+        failure: PortalError | None = None
         best: dict[str, tuple[datetime, str]] = {}
         for index, row in enumerate(wanted):
             if index:
@@ -302,24 +326,46 @@ class UsysPortal:
             target = _one({t for t, a in _POSTBACK.findall(unescape(page.text)) if a == row},
                           "gvConsumptionPlaces")
             panel = target.split("$ContentPlaceHolder1Common")[0] + "$FormPanel"
-            place = await self._submit(page, panel, target=target, argument=row)
-            found = await self._read_place(place, period)
+            try:
+                place = await self._submit(page, panel, target=target, argument=row)
+                found, certain = await self._read_place(place, period)
+            except PortalError as err:
+                # The row could belong to any meter: nothing would be certainly complete.
+                if period is not Period.YEAR or row not in known:
+                    raise
+                # Go on only if the portal still works, we are signed in and the list is the same.
+                if _place_rows(await self._get(urljoin(self._base, PLACE_LIST))) != rows:
+                    raise
+                failure = failure or err
+                held |= known[row]
+                continue
+            if certain:
+                owners[row] = set(found)
+            if period is Period.YEAR:
+                # The regular read found these meters here, so their older readings are missing.
+                held |= known.get(row, set()) - found.keys()
             for name, meter in found.items():
                 if name not in best or meter.last_time > best[name][0]:
                     best[name] = (meter.last_time, row)
             _merge(meters, found)
+        complete = {name: meter for name, meter in meters.items() if name not in held}
+        if failure:
+            raise PortalPartialError(str(failure), complete) from failure
         if not meters:
             self._rows = None
             raise PortalNoDataError("no smart meter readings found")
         if rows:
             self._rows = (len(rows), sorted({row for _, row in best.values()}))
+            if period is not Period.YEAR:
+                self._owners = owners
         _LOGGER.debug("Read %d meter(s) from %d of %d row(s)", len(meters), len(wanted), len(rows))
-        return meters
+        return complete
 
-    async def _read_place(self, page: _Page, period: Period) -> dict[str, Meter]:
+    async def _read_place(self, page: _Page, period: Period) -> tuple[dict[str, Meter], bool]:
+        """Return the meters, and whether every metering point delivered some readings."""
         targets = {t for t, _ in _POSTBACK.findall(unescape(page.text)) if t.endswith("$btnProfileData")}
         if not targets:
-            return {}  # This place has no smart meter.
+            return {}, False  # This place has no smart meter.
         target = _one(targets, "btnProfileData")
         panel = target.rsplit("$", 1)[0] + "$UpdatePanelMenu"
         page = await self._submit(page, panel, target=target)
@@ -333,6 +379,7 @@ class UsysPortal:
             text = (await self._submit(page, panel, target=length,
                                        values={length: str(period)}, stay=True)).text
         meters = parse_readings(text)
+        certain = bool(meters)
         # Several meters in one place: written from the form's structure, untested
         # against a real account because none was available.
         point = points[0] if points else None
@@ -341,8 +388,10 @@ class UsysPortal:
                 continue
             answer = await self._submit(page, panel, target=point, stay=True,
                                         values={length: str(period), point: value})
-            _merge(meters, parse_readings(answer.text))
-        return meters
+            found = parse_readings(answer.text)
+            certain = certain and bool(found)
+            _merge(meters, found)
+        return meters, certain
 
     async def _submit(
         self, page: _Page, panel: str, *, target: str = "", argument: str = "",

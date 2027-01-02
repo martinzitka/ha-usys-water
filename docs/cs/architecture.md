@@ -64,6 +64,23 @@ změně, na kterou je navázána fakturace (pevná složka ceny, kód ceny, ...)
 vodoměru sloučit a jejich odečty nikdy nesčítat. Který řádek obsahuje aktuální data, je nutné
 ověřit, ne odvozovat z pořadí.
 
+## Když některá místa selžou
+
+První import určí počáteční stav statistiky vodoměru, proto se vodoměr importuje, až když je jeho
+starší historie úplná. Když při ročním načtení některé místo selže:
+
+- Čekají vodoměry, které tento řádek dodal v běžném načtení těsně předtím, i když se jejich
+  ostatní řádky přečetly. Zbylé se importují.
+- Čekají všechny vodoměry, pokud není jisté, které k řádku patří: v tom načtení se nečetl, některé
+  jeho měřicí místo nic nedodalo nebo se změnil počet řádků.
+- Po každé chybě se znovu otevře seznam míst. Když to selže, relace skončila nebo se seznam
+  změnil, selže celé načtení. Další přihlášení se neprovádí.
+- Vodoměr čeká i tehdy, když řádek, který právě dodal jeho nové odečty, nedodá žádné starší.
+- Každé takové načtení se počítá jako jedna chyba pro zprávu v Opravách.
+
+Známé omezení: pokud řádek, který selhal, nyní dodává jen jiné vodoměry, ale obsahuje i starší
+odečty tohoto (vodoměr přesunutý mezi místy), nepozná se to.
+
 ## Pravidla pro vlastní adresu
 
 - Pouze HTTPS, zkráceno na schéma, server a případnou cestu. Bez přihlašovacích údajů v adrese.

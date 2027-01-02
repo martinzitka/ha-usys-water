@@ -64,6 +64,23 @@ list are therefore **not** separate places. Identify a device by its meter, merg
 lead to the same meter, and never add their readings together. Which row carries current
 data must be checked, not assumed from its position.
 
+## When some places fail
+
+The first import fixes the starting point of a meter's statistic, so a meter is imported only
+when its older history is complete. If a place fails during the yearly load:
+
+- Meters delivered by the failed row in the regular load just before wait, even if their other
+  rows were read. The rest are imported.
+- All meters wait if it is not certain which meters the row has: it was not read in that load, a
+  metering point in it delivered nothing, or the number of rows changed.
+- The place list is opened again after each failure. If that fails, the session ended or the
+  list changed, the whole load fails. There is no additional login.
+- A meter also waits if a row that has just delivered its recent readings delivers no older ones.
+- Each such load counts as one failure for the message in Repairs.
+
+Known limit: if a failed row now delivers only other meters, but also holds older readings of
+this one (a meter moved between places), this is not recognised.
+
 ## Rules for a custom URL
 
 - HTTPS only, reduced to scheme, host and optional path. No embedded credentials.

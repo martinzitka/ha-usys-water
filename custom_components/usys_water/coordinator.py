@@ -35,7 +35,7 @@ from .const import (
     MAX_JITTER,
 )
 from .history import MeterStatistics
-from .portal import Meter, Period, PortalAuthError, PortalError, UsysPortal
+from .portal import Meter, Period, PortalAuthError, PortalError, PortalPartialError, UsysPortal
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -215,16 +215,20 @@ class UsysCoordinator(DataUpdateCoordinator[dict[str, Meter]]):
                 # The sensors are fine. The next load tries again, nothing is lost.
                 _LOGGER.warning("Loading older readings failed, will try again later: %s", err)
                 self._history_failed(str(err))
-                # Meters that already have their history do not have to wait.
-                meters = {name: meter for name, meter in meters.items() if name not in incomplete}
+                if isinstance(err, PortalPartialError):
+                    history = err.meters
             else:
-                # Importing a meter without its history would look complete next time.
                 if missing := [name for name in incomplete if name not in history]:
                     _LOGGER.warning("Older readings of %d meter(s) are missing", len(missing))
                     self._history_failed(f"no older readings of {len(missing)} meter(s)")
-                    meters = {name: meter for name, meter in meters.items() if name not in missing}
                 else:
                     self._history_loaded()
+            # Importing a meter without its history would look complete next time.
+            # Meters that already have it do not have to wait for the others.
+            meters = {
+                name: meter for name, meter in meters.items()
+                if name not in incomplete or name in history
+            }
         else:
             self._history_loaded()
         for name, meter in meters.items():
