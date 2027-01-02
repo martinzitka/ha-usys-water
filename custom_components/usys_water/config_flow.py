@@ -80,13 +80,13 @@ LOGIN = vol.Schema(
 )
 
 
-class _PriceSelector(NumberSelector):
-    """A price. NaN would pass the limits, as no comparison with it is true."""
+class _FiniteNumberSelector(NumberSelector):
+    """A number. NaN would pass the limits, as no comparison with it is true."""
 
     def __call__(self, data: Any) -> float:
         value = super().__call__(data)
         if not math.isfinite(value):
-            raise vol.Invalid("Price is not a finite number")
+            raise vol.Invalid("Not a finite number")
         return value
 
 
@@ -108,7 +108,7 @@ def _start_of_day(day: str) -> datetime:
 
 
 def _number(low: float, high: float, step: float | Literal["any"], unit: str) -> NumberSelector:
-    return NumberSelector(
+    return _FiniteNumberSelector(
         NumberSelectorConfig(
             min=low, max=high, step=step, unit_of_measurement=unit, mode=NumberSelectorMode.BOX
         )
@@ -128,11 +128,10 @@ def _meter_selector(meters: Iterable[str]) -> SelectSelector:
 
 def _prices_selector(currency: str) -> ObjectSelector:
     """A list of prices, each with its own dialog. The first price has no day."""
-    number = _number(0.01, 1_000_000, "any", f"{currency}/m³")
     return ObjectSelector(
         ObjectSelectorConfig(
             fields={
-                PRICE: {"selector": _PriceSelector(number.config), "required": True},
+                PRICE: {"selector": _number(0.01, 1_000_000, "any", f"{currency}/m³"), "required": True},
                 PRICE_FROM: {"selector": _DaySelector()},
             },
             multiple=True,
