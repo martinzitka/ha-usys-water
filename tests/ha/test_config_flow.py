@@ -199,6 +199,17 @@ async def test_leak_options(hass, entry, portal):
     assert suggested(await open_page(hass, entry, "leaks")) == values
 
 
+@pytest.mark.parametrize("field", ["leak_tolerance_l", "daily_limit_l"])
+@pytest.mark.parametrize("value", [float("nan"), "NaN"])
+async def test_leak_limit_that_is_not_a_number_is_rejected(hass, entry, portal, field, value):
+    """No comparison with NaN is true, so the warning would never report a problem."""
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    before = dict(entry.options)
+    with pytest.raises(InvalidData):
+        await save_page(hass, entry, "leaks", {"leak_window_hours": 24, field: value})
+    assert entry.options == before
+
+
 FIRST = {"from": None, "price": 100}
 JANUARY = {"from": "2026-12-31T23:00:00+00:00", "price": 120.5}
 JULY = {"from": "2027-06-30T22:00:00+00:00", "price": 130}
