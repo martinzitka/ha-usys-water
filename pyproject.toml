@@ -7,13 +7,20 @@ dependencies = ["aiohttp>=3.12"]
 
 [dependency-groups]
 dev = ["pytest>=8", "tzdata", "pytest-asyncio>=1", "ruff>=0.12"]
+# Tests inside Home Assistant. The version is that of Home Assistant, which it installs.
+ha = ["pytest-homeassistant==2026.12.4"]
 
 [tool.uv]
 package = false
 
+[tool.uv.dependency-groups]
+ha = { requires-python = ">=3.14.2" }  # As Home Assistant. The rest also works on 3.13.
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Home Assistant needs its httpx alias installed before respx is imported.
+addopts = "-p no:respx"
 testpaths = ["tests"]
 pythonpath = ["tools", "custom_components/usys_water"]
 

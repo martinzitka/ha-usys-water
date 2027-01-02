@@ -4,10 +4,10 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, MAJOR_VERSION, MINOR_VERSION
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.usys_water.coordinator import UsysCoordinator
 from custom_components.usys_water.portal import Period, PortalAuthError, PortalConnectionError
@@ -57,7 +57,6 @@ async def test_waits_longer_after_each_error_and_recovers(hass, entry, portal, f
     assert coordinator.last_update_success
 
 
-@pytest.mark.skipif((MAJOR_VERSION, MINOR_VERSION) < (2026, 12), reason="wait is ignored before 2026.12")
 async def test_offline_at_start_is_not_hammered(hass, entry, portal, freezer):
     portal.get.side_effect = PortalConnectionError("offline")
     await hass.config_entries.async_setup(entry.entry_id)
@@ -135,6 +134,25 @@ async def test_login_rejected_while_starting_waits(hass, entry, portal, freezer,
     assert loads(portal) == 2
     assert entry.state is (ConfigEntryState.LOADED if recovers else ConfigEntryState.SETUP_ERROR)
     assert len(hass.config_entries.flow.async_progress()) == (0 if recovers else 1)
+
+
+async def test_setup_is_not_repeated_before_the_wait_ends(hass, entry, portal, freezer):
+    """The portal would be spared anyway, but Home Assistant should not keep trying either."""
+    hass.set_state(CoreState.starting)
+    portal.get.side_effect = PortalAuthError("x")
+    await hass.config_entries.async_setup(entry.entry_id)
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    portal.get.side_effect = None
+    with patch.object(UsysCoordinator, "_async_update_data", autospec=True,
+                      side_effect=UsysCoordinator._async_update_data) as update:
+        await advance(hass, freezer, hours=1, minutes=59)
+        assert update.call_count == 0
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        await advance(hass, freezer, minutes=12)
+        assert update.call_count == 1
+    assert entry.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.parametrize("while_loaded", [True, False])

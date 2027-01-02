@@ -4,7 +4,7 @@ from datetime import date, datetime
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.usys_water.const import DOMAIN
 from custom_components.usys_water.portal import (
@@ -283,8 +283,7 @@ async def test_prefilled_prices_can_be_saved_unchanged(entry, open_prices, send)
     ([{"price": 80}], [{**FIRST, "price": 80}]),
     # Any order
     ([ROW_JULY, ROW_FIRST, ROW_JANUARY], PRICES),
-    # One row without a list, and numbers as text, sent by another client
-    ({"price": 80}, [{**FIRST, "price": 80}]),
+    # Numbers as text, sent by another client
     ([{"price": "100"}, {**ROW_JULY, "price": "130"}], [FIRST, JULY]),
     # The example from issue 4: the wrong day adds a price, but January stays.
     ([*ROWS, {"price": 120.5, "from": "2027-06-30"}],
@@ -295,6 +294,14 @@ async def test_editing_prices(entry, open_prices, send, rows, expected):
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options.get("prices") == expected
     assert set(entry.options) - {"prices"} == {"interval_hours", "excluded_meters"}
+
+
+async def test_one_row_without_a_list_is_rejected(entry, open_prices, send):
+    """By Home Assistant itself, since 2026.12."""
+    form = await open_prices()
+    with pytest.raises(InvalidData):
+        await send(form, {"price": 80})
+    assert entry.options["prices"] == PRICES
 
 
 async def test_entering_the_first_price(entry, open_prices, send):

@@ -9,7 +9,7 @@ from homeassistant.components.recorder import Recorder, migration
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import recorder as recorder_helper
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from sqlalchemy.orm import Session
 
 from custom_components.usys_water.const import CONF_BASE_URL, DOMAIN
@@ -46,14 +46,20 @@ async def save_page(hass, entry, page, user_input):
     await hass.async_block_till_done()
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir):
+    """Without this, Home Assistant writes its files to tests/testing_config."""
+    return hass_tmp_config_dir
+
+
 @pytest.fixture(autouse=True)
-def _enable_custom_integrations(recorder_mock, enable_custom_integrations):
+def _recorder(recorder_mock):
     return
 
 
 @pytest.fixture(autouse=True)
 def _quiet_database():
-    # Logging every SQL statement makes the tests many times slower.
+    # Logging every SQL statement slows the tests and floods the output of a failed one.
     for name in ("sqlalchemy", "sqlalchemy.engine", "homeassistant.components.recorder"):
         logging.getLogger(name).setLevel(logging.WARNING)
 

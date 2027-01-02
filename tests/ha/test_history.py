@@ -13,7 +13,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.usys_water.const import DOMAIN
 from custom_components.usys_water.portal import Meter, Period, PortalConnectionError
