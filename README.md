@@ -170,11 +170,17 @@ ignores, and share only the sanitized copy, after checking it.
 
 ## Tests
 
-    uv run pytest          # portal client and tools
-    tools/test_ha.sh       # inside Home Assistant, on Linux or WSL
+Portal client and tools:
 
-If you use the same folder from Windows and WSL, give uv in WSL its own environment. Otherwise it
-replaces the `.venv` made on Windows:
+    uv run pytest
+
+Inside Home Assistant, on Linux or WSL, in a separate environment so that the first command
+stays fast:
+
+    UV_PROJECT_ENVIRONMENT="$HOME/.cache/usys-water-ha" uv run --locked --group ha pytest -n 4 tests/ha
+
+If you use the same folder from Windows and WSL, give uv in WSL its own environment for the other
+commands too. Otherwise it replaces the `.venv` made on Windows:
 
     export UV_PROJECT_ENVIRONMENT="$HOME/.cache/usys-water-dev"
 

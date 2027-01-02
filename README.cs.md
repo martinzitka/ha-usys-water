@@ -172,11 +172,17 @@ git ignoruje, a sdílejte jen očištěnou kopii, a to až po kontrole.
 
 ## Testy
 
-    uv run pytest          # klient portálu a nástroje
-    tools/test_ha.sh       # uvnitř Home Assistantu, na Linuxu nebo ve WSL
+Klient portálu a nástroje:
 
-Pokud stejnou složku používáte z Windows i z WSL, nastavte pro uv ve WSL vlastní prostředí. Jinak
-nahradí `.venv` vytvořené ve Windows:
+    uv run pytest
+
+Uvnitř Home Assistantu, na Linuxu nebo ve WSL, ve zvláštním prostředí, aby první příkaz zůstal
+rychlý:
+
+    UV_PROJECT_ENVIRONMENT="$HOME/.cache/usys-water-ha" uv run --locked --group ha pytest -n 4 tests/ha
+
+Pokud stejnou složku používáte z Windows i z WSL, nastavte pro uv ve WSL vlastní prostředí i pro
+ostatní příkazy. Jinak nahradí `.venv` vytvořené ve Windows:
 
     export UV_PROJECT_ENVIRONMENT="$HOME/.cache/usys-water-dev"
 

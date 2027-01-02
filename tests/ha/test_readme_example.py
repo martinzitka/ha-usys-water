@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import async_mock_service
+from pytest_homeassistant.common import async_mock_service
 
 ENTITY = "binary_sensor.water_meter_suspected_leak"
 
